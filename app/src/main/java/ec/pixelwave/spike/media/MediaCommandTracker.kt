@@ -1,0 +1,83 @@
+package ec.pixelwave.spike.media
+
+enum class MediaCommand {
+    PLAY,
+    PAUSE,
+    PLAY_PAUSE,
+    NEXT,
+    PREVIOUS
+}
+
+enum class CommandStatus {
+    IDLE,
+    SENT,
+    CONFIRMED,
+    UNKNOWN
+}
+
+class MediaCommandTracker(private val timeoutMillis: Long = 2_000L) {
+    var status: CommandStatus = CommandStatus.IDLE
+        private set
+    private var command: MediaCommand? = null
+    private var sentAt = 0L
+    private var startingPlayback: Int? = null
+    private var startingMetadata: String? = null
+
+    fun begin(
+        command: MediaCommand,
+        timestampMillis: Long,
+        playbackState: Int?,
+        metadataKey: String?
+    ): Boolean {
+        if (status == CommandStatus.SENT) return false
+        this.command = command
+        sentAt = timestampMillis
+        startingPlayback = playbackState
+        startingMetadata = metadataKey
+        status = CommandStatus.SENT
+        return true
+    }
+
+    fun observe(
+        playbackState: Int?,
+        metadataKey: String?,
+        timestampMillis: Long
+    ): CommandStatus {
+        checkTimeout(timestampMillis)
+        if (status != CommandStatus.SENT) return status
+        val currentCommand = command ?: return status
+        val changedAndExpected = when (currentCommand) {
+            MediaCommand.PLAY -> playbackState == PLAYING && startingPlayback != PLAYING
+            MediaCommand.PAUSE -> playbackState == PAUSED && startingPlayback != PAUSED
+            MediaCommand.PLAY_PAUSE ->
+                (playbackState == PLAYING || playbackState == PAUSED) &&
+                    playbackState != startingPlayback
+            MediaCommand.NEXT, MediaCommand.PREVIOUS ->
+                metadataKey != null && metadataKey != startingMetadata
+        }
+        if (changedAndExpected) {
+            status = CommandStatus.CONFIRMED
+        }
+        return status
+    }
+
+    fun checkTimeout(timestampMillis: Long): CommandStatus {
+        if (status == CommandStatus.SENT && timestampMillis - sentAt >= timeoutMillis) {
+            status = CommandStatus.UNKNOWN
+        }
+        return status
+    }
+
+    fun reset() {
+        status = CommandStatus.IDLE
+        command = null
+        startingPlayback = null
+        startingMetadata = null
+        sentAt = 0L
+    }
+
+    companion object {
+        const val PLAYING = 3
+        const val PAUSED = 2
+    }
+}

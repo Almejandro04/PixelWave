@@ -1,0 +1,15 @@
+.gradle/
+.kotlin/
+.idea/
+local.properties
+**/build/
+*.iml
+*.jks
+*.keystore
+*.apk
+*.aab
+qa-backup-*/
+qa-*.png
+qa-*.txt
+QA-*.txt
+QA-*.md
