@@ -1,15 +1,16 @@
 # PixelWave · Midnight Records
 
-Aplicación Android nativa (Kotlin y Views) para controlar un reproductor de música mediante controles táctiles y sensores, con Suco, un ratón DJ animado.
+Aplicación Android nativa (Kotlin y Views) para controlar un reproductor de música mediante controles táctiles y sensores, con Suco, un ratón DJ en pixel art.
 
 ## Características
 
-- Conexión automática con sesiones multimedia compatibles de Android después de conceder el acceso a notificaciones.
-- Reproducción/pausa, pista anterior y siguiente; búsqueda de reproductor al volver a la app.
-- Gestos de inclinación, proximidad o luz; calibración e inversión desde Ajustes.
-- Escenario de pantalla completa, información de la canción y controles integrados.
+- Ícono adaptativo pixel-art y sprites definidos de Suco, junto con tema oscuro integrado.
+- Conexión automática con sesiones multimedia compatibles de Android mediante acceso directo a la ficha de notificaciones de PixelWave.
+- Reproducción/pausa, pista anterior y siguiente; salida directa del modo demo hacia la conexión de reproductores en todo momento.
+- Gestos de inclinación, proximidad o luz ambiental (activados por defecto, con indicador y calibración directa en el reproductor) y persistencia de ajustes.
+- Escenario Midnight Records proporcional 1:1 sin estiramiento, tarjeta Now Playing con barra de progreso y monitor de sensores en vivo en Ajustes.
 - Suco camina hasta el botón, lo pulsa, regresa y baila o descansa según la reproducción. En conexión y espera se queda sentado con respiración suave.
-- Modo demo sin audio y opción de reducir movimiento.
+- Modo demo sin audio con progreso visual simulado y opción de reducir movimiento.
 
 ## Compilar
 
@@ -29,10 +30,10 @@ APK de depuración: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Uso y privacidad
 
-Concede manualmente acceso a notificaciones, abre un reproductor compatible y vuelve a PixelWave. La app usa MediaSession para consultar la sesión activa y enviar controles; no inspecciona ni almacena el contenido de notificaciones. No incluye streaming propio ni acceso a red. Los gestos se pueden desactivar o calibrar en Ajustes. Los reproductores y los sensores pueden presentar diferencias según el modelo de teléfono.
+Concede acceso a notificaciones para PixelWave en Ajustes de Android y regresa a la app para detectar tu reproductor. La app usa MediaSession para consultar la sesión activa y enviar controles; no inspecciona ni almacena el contenido de notificaciones. No incluye streaming propio ni acceso a red. Los gestos se pueden pausar, calibrar o invertir desde el reproductor o Ajustes. Los reproductores y los sensores pueden presentar diferencias según el modelo de teléfono.
 
-## Versión 0.2.4
+## Versión 0.3.0
 
-65 pruebas unitarias superadas sin fallos; lint sin errores. Animaciones revisadas en el emulador. APK instalado y abierto en Samsung Galaxy S23+ y Realme 7 (14 de diciembre de 2026). El usuario confirmó la versión para entrega. Los sensores conservan el código previamente validado en los dos teléfonos; no se registra una nueva medición exhaustiva de cada gesto en esta versión.
+Rediseño integral UX/UI y pixel-art con tema oscuro unificado, ícono adaptativo, escenario proporcional 1:1, acceso rápido desde el reproductor para salir del modo demo o calibrar, persistencia de preferencias y monitor de sensores en tiempo real en Ajustes. Verificado con pruebas unitarias, `lintDebug` y capturas reales en emulador `Medium_Phone` (incluyendo escala tipográfica `1.3x`).
 
 Las fuentes DM Sans y Pixelify Sans incluyen sus licencias OFL en app/src/main/assets/licenses.
