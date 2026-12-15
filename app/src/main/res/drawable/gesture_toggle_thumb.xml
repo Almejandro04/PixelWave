@@ -6,7 +6,7 @@
             android:viewportWidth="24"
             android:viewportHeight="24">
             <path
-                android:fillColor="#261C2C"
+                android:fillColor="#181424"
                 android:pathData="M12,0a12,12 0 1,0 0,24a12,12 0 1,0 0,-24" />
         </vector>
     </item>
@@ -17,7 +17,7 @@
             android:viewportWidth="24"
             android:viewportHeight="24">
             <path
-                android:fillColor="#F8E3CB"
+                android:fillColor="#FAF0E4"
                 android:pathData="M12,0a12,12 0 1,0 0,24a12,12 0 1,0 0,-24" />
         </vector>
     </item>

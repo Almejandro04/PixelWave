@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PixelWave" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#F8B66B</item>
+        <item name="android:colorAccent">#F8B66B</item>
+        <item name="android:colorBackground">#181424</item>
+        <item name="android:windowBackground">#181424</item>
+        <item name="android:statusBarColor">#181424</item>
+        <item name="android:navigationBarColor">#181424</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:textColorPrimary">#FAF0E4</item>
+        <item name="android:textColorSecondary">#D5CBE6</item>
+        <item name="android:colorControlActivated">#F8B66B</item>
+        <item name="android:colorEdgeEffect">#F8B66B</item>
+        <item name="android:alertDialogTheme">@style/Theme.PixelWave.Dialog</item>
+    </style>
+
+    <style name="Theme.PixelWave.Dialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorPrimary">#F8B66B</item>
+        <item name="android:colorAccent">#F8B66B</item>
+        <item name="android:colorBackground">#241E34</item>
+        <item name="android:windowBackground">@drawable/dialog_surface</item>
+        <item name="android:textColorPrimary">#FAF0E4</item>
+        <item name="android:textColorSecondary">#D5CBE6</item>
+    </style>
+</resources>

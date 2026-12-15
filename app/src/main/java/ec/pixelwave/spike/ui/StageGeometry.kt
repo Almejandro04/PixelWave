@@ -2,17 +2,18 @@ package ec.pixelwave.spike.ui
 
 import kotlin.math.min
 
-/** One coordinate space for the artwork, sprites, effects and touch targets. */
+/** Uniform 1:1 coordinate space for the artwork, sprites, effects and touch targets. */
 data class StageGeometry(val width: Float, val height: Float) {
-    val scale = min(width / 340f, height / 510f).coerceAtLeast(0.001f)
-    val left = (width - 340f * scale) / 2f
-    // Preserve the tabletop and button proportions. Only the scenery above expands.
-    val split = 380f
-    val topHeight = height - (510f - split) * scale
+    val scale = min(width / STAGE_WIDTH, height / STAGE_HEIGHT).coerceAtLeast(0.001f)
+    val left = (width - STAGE_WIDTH * scale) / 2f
+    val top = height - STAGE_HEIGHT * scale
+
     fun x(value: Float) = left + value * scale
-    fun y(value: Float) = if (value <= split) value / split * topHeight
-        else topHeight + (value - split) * scale
+    fun y(value: Float) = top + value * scale
+
     companion object {
+        const val STAGE_WIDTH = 340f
+        const val STAGE_HEIGHT = 510f
         const val PREVIOUS_X = 58f
         const val PLAY_X = 170f
         const val NEXT_X = 282f

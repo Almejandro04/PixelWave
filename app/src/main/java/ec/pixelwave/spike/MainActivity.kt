@@ -1,24 +1,26 @@
 package ec.pixelwave.spike
 
+import android.animation.ObjectAnimator
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.NotificationManager
-import android.animation.ObjectAnimator
-import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.hardware.Sensor
@@ -35,11 +37,15 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.text.TextUtils
 import android.util.Log
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
-import android.view.ViewGroup
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.LinearInterpolator
 import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -54,15 +60,16 @@ import android.window.OnBackInvokedDispatcher
 import ec.pixelwave.spike.gesture.LightCoverState
 import ec.pixelwave.spike.gesture.PalmGestureProfile
 import ec.pixelwave.spike.gesture.TiltDirection
-import ec.pixelwave.spike.media.CommandStatus
 import ec.pixelwave.spike.media.AutoSessionCandidate
 import ec.pixelwave.spike.media.AutoSessionChoice
-import ec.pixelwave.spike.media.MediaSessionAutoSelector
+import ec.pixelwave.spike.media.CommandStatus
 import ec.pixelwave.spike.media.MediaCommand
 import ec.pixelwave.spike.media.MediaCommandTracker
+import ec.pixelwave.spike.media.MediaSessionAutoSelector
 import ec.pixelwave.spike.media.SessionPlaybackKind
-import ec.pixelwave.spike.ui.SucoSpriteView
 import ec.pixelwave.spike.ui.StageGeometry
+import ec.pixelwave.spike.ui.SucoSpriteView
+import kotlin.math.abs
 
 class MainActivity : Activity() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -73,48 +80,58 @@ class MainActivity : Activity() {
     private val rotationMatrix = FloatArray(9)
     private val orientationValues = FloatArray(3)
 
-    private lateinit var modeButton: Button
-    private lateinit var sessionButton: Button
-    private lateinit var gestureButton: Button
-    private lateinit var sensorMethodButton: Button
-    private lateinit var calibrateButton: Button
-    private lateinit var invertTiltButton: Button
-    private lateinit var previousButton: Button
-    private lateinit var playPauseButton: Button
-    private lateinit var nextButton: Button
-    private lateinit var modeText: TextView
-    private lateinit var permissionText: TextView
-    private lateinit var sessionText: TextView
-    private lateinit var playbackText: TextView
-    private lateinit var commandText: TextView
-    private lateinit var sensorInfoText: TextView
-    private lateinit var proximityText: TextView
-    private lateinit var lightText: TextView
-    private lateinit var tiltText: TextView
     private lateinit var screenHost: FrameLayout
-    private lateinit var albumTitleText: TextView
-    private lateinit var albumArtistText: TextView
-    private lateinit var albumModeText: TextView
-    private lateinit var albumCover: ImageView
-    private lateinit var progressBar: ProgressBar
-    private lateinit var progressTimeText: TextView
-    private lateinit var artworkControls: FrameLayout
-    private lateinit var artworkImage: ImageView
-    private lateinit var ambientRain: View
-    private lateinit var ambientLamp: View
-    private lateinit var ambientVinyl: View
-    private lateinit var centerGlyphButton: ArtworkButton
-    private lateinit var sourceStatusText: TextView
-    private lateinit var settingsSessionButton: Button
     private lateinit var sensorManager: SensorManager
     private lateinit var mediaSessionManager: MediaSessionManager
     private lateinit var notificationManager: NotificationManager
 
-    private var demoMode = true
+    // Optional per-screen view references (null when that screen is not mounted).
+    private var albumTitleText: TextView? = null
+    private var albumArtistText: TextView? = null
+    private var albumModeText: TextView? = null
+    private var albumCover: ImageView? = null
+    private var progressBar: ProgressBar? = null
+    private var progressTimeText: TextView? = null
+    private var artworkControls: FrameLayout? = null
+    private var artworkImage: ImageView? = null
+    private var ambientRain: MidnightRain? = null
+    private var ambientLamp: MidnightLamp? = null
+    private var ambientVinyl: MidnightVinyl? = null
+    private var previousButton: ArtworkButton? = null
+    private var playPauseButton: ArtworkButton? = null
+    private var nextButton: ArtworkButton? = null
+    private var hudGestureToggleButton: Button? = null
+    private var hudCalibrateButton: Button? = null
+    private var hudStatusText: TextView? = null
+    private var sourceActionChip: Button? = null
+
+    private var noSessionStatusText: TextView? = null
+    private var connectStatusText: TextView? = null
+
+    private var sourceStatusText: TextView? = null
+    private var settingsExternalButton: Button? = null
+    private var settingsGoPlayerButton: Button? = null
+    private var settingsCalibrateButton: Button? = null
+    private var settingsMethodProximityBtn: Button? = null
+    private var settingsMethodLightBtn: Button? = null
+    private var settingsMethodNoteText: TextView? = null
+    private var settingsSourceDemoBtn: Button? = null
+    private var settingsSourceExternalBtn: Button? = null
+    private var sensorInfoText: TextView? = null
+    private var proximityText: TextView? = null
+    private var lightText: TextView? = null
+    private var tiltText: TextView? = null
+    private var diagnosticsPanel: LinearLayout? = null
+    private var diagnosticsToggleButton: Button? = null
+
+    private var demoMode = false
     private var demoExplicitlyChosen = false
-    private var gesturesEnabled = false
+    private var gesturesEnabled = true
     private var playPauseGestureMethod = PlayPauseGestureMethod.PROXIMITY
     private var invertTiltDirection = false
+    private var ambientAnimationsEnabled = true
+    private var reduceMotion = false
+
     private var selectedController: MediaController? = null
     private var selectedCallback: MediaController.Callback? = null
     private var selectedCallbackGeneration = 0L
@@ -123,45 +140,44 @@ class MainActivity : Activity() {
     private var activeSessionCount = 0
     private var playbackState: PlaybackState? = null
     private var metadata: MediaMetadata? = null
+
     private var demoTrackIndex = 0
     private var demoPlaying = false
-    private var currentScreen = Screen.PLAYER
-    private var ambientAnimationsEnabled = true
-    private var reduceMotion = false
+    private var demoPositionMs = 0L
+
+    private var currentScreen = Screen.CONNECT
+    private var settingsReturnScreen = Screen.PLAYER
+    private var connectReturnScreen: Screen? = null
+    private var awaitingPermissionGrant = false
+    private var settingsDiagnosticsVisible = false
+
     private var ambientAnimators = emptyList<ObjectAnimator>()
     private var mascotView: View? = null
     private var playerMascot: SucoSpriteView? = null
     private var spriteAtlasBitmap: Bitmap? = null
     private var ambientVinylWasPlaying = false
     private var sessionUnavailableMessage: String? = null
-    private var connectReturnScreen: Screen? = null
+    private var lastCommandFeedback: String? = null
     private var systemBackCallback: Any? = null
     private var sessionRetryCount = 0
     private var ambiguitySignature: String? = null
     private var sessionPickerDialog: AlertDialog? = null
-    private val progressTick = object : Runnable {
-        override fun run() = updateProgressUi()
-    }
-    private val sessionDiscoveryRetry = object : Runnable {
-        override fun run() {
-            if (!resumed || demoMode || selectedController != null || !hasNotificationAccess()) return
-            refreshSessions()
-            scheduleSessionDiscoveryRetry()
-        }
-    }
+
     private var proximitySensor: Sensor? = null
     private var lightSensor: Sensor? = null
     private var rotationSensor: Sensor? = null
     private var sensorsRegistered = false
     private var rotationSensorRegistered = false
+    private var sensorMonitorMode = false
     private var resumed = false
+
     private var proximityGestureCount = 0
     private var lightGestureCount = 0
     private var leftTiltCount = 0
     private var rightTiltCount = 0
-    private var proximityStatus = "Esperando lectura FAR/NEAR."
-    private var lightStatus = "Esperando ambiente suficientemente iluminado."
-    private var tiltStatus = "Neutral sin calibrar."
+    private var proximityStatus = "Listo para detectar el paso de la mano."
+    private var lightStatus = "Esperando un ambiente iluminado."
+    private var tiltStatus = "Posición inicial sin calibrar."
     private var latestProximityValue: Float? = null
     private var latestProximityMaxRange: Float? = null
     private var latestLux: Float? = null
@@ -172,6 +188,29 @@ class MainActivity : Activity() {
     private var lastTiltLogAt: Long? = null
     private var scheduledLightCoverStartMillis: Long? = null
     private var scheduledLightCooldownDeadlineMillis: Long? = null
+
+    private val progressTick = object : Runnable {
+        override fun run() {
+            if (demoMode && demoPlaying && resumed && currentScreen == Screen.PLAYER) {
+                demoPositionMs += 1_000L
+                if (demoPositionMs >= DEMO_TRACK_DURATION_MS) {
+                    demoPositionMs = 0L
+                    demoTrackIndex = (demoTrackIndex + 1) % DEMO_TRACK_COUNT
+                    renderStatus()
+                    return
+                }
+            }
+            updateProgressUi()
+        }
+    }
+
+    private val sessionDiscoveryRetry = object : Runnable {
+        override fun run() {
+            if (!resumed || demoMode || selectedController != null || !hasNotificationAccess()) return
+            refreshSessions()
+            scheduleSessionDiscoveryRetry()
+        }
+    }
 
     private val permissionComponent by lazy {
         ComponentName(this, PixelWaveNotificationListener::class.java)
@@ -190,14 +229,22 @@ class MainActivity : Activity() {
     private val listenerConnection: (Boolean) -> Unit = { connected ->
         runOnUiThread {
             val accessGranted = hasNotificationAccess()
-            permissionText.text = notificationAccessDescription(accessGranted, connected)
+            updateConnectStatusText(accessGranted, connected)
+            if (connected && awaitingPermissionGrant && !resumed) {
+                try {
+                    startActivity(Intent(this, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    })
+                } catch (_: RuntimeException) {
+                    // Android 14+ may block background starts; onResume will handle it cleanly.
+                }
+            }
             if (!accessGranted && !demoMode) {
                 unregisterActiveSessionsListener()
                 showUnavailableSession(
-                    "Permiso revocado; selecciona una sesión después de concederlo.",
-                    "Comando desconocido: permiso revocado."
+                    "Falta el permiso de notificaciones. Actívalo para detectar tu reproductor.",
+                    "Acción sin confirmar: falta el permiso de acceso."
                 )
-
             }
             if (connected && !demoMode && resumed) {
                 beginSessionDiscovery(resetRetries = true)
@@ -207,18 +254,22 @@ class MainActivity : Activity() {
 
     private val sensorListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
-            if (!resumed || !gesturesEnabled || currentScreen != Screen.PLAYER) return
+            if (!resumed) return
+            val inPlayer = currentScreen == Screen.PLAYER && gesturesEnabled
+            val inMonitor = currentScreen == Screen.SETTINGS && settingsDiagnosticsVisible
+            if (!inPlayer && !inMonitor) return
+
             val timestampMillis = event.timestamp / 1_000_000L
             when (event.sensor.type) {
-                Sensor.TYPE_PROXIMITY -> if (
-                    playPauseGestureMethod == PlayPauseGestureMethod.PROXIMITY
-                ) handleProximity(event, timestampMillis)
-                Sensor.TYPE_LIGHT -> if (playPauseGestureMethod == PlayPauseGestureMethod.LIGHT) {
-                    handleLight(event, timestampMillis)
+                Sensor.TYPE_PROXIMITY -> if (inMonitor || playPauseGestureMethod == PlayPauseGestureMethod.PROXIMITY) {
+                    handleProximity(event, timestampMillis, dispatchAction = inPlayer)
+                }
+                Sensor.TYPE_LIGHT -> if (inMonitor || playPauseGestureMethod == PlayPauseGestureMethod.LIGHT) {
+                    handleLight(event, timestampMillis, dispatchAction = inPlayer)
                 }
                 Sensor.TYPE_GAME_ROTATION_VECTOR, Sensor.TYPE_ROTATION_VECTOR ->
                     if (event.sensor.type == rotationSensor?.type) {
-                        handleRotation(event, timestampMillis)
+                        handleRotation(event, timestampMillis, dispatchAction = inPlayer)
                     }
             }
         }
@@ -230,7 +281,7 @@ class MainActivity : Activity() {
         override fun run() {
             when (commandTracker.checkTimeout(SystemClock.elapsedRealtime())) {
                 CommandStatus.UNKNOWN -> {
-                    commandText.text = timeoutDescription()
+                    setCommandFeedback(timeoutDescription())
                     mainHandler.removeCallbacks(this)
                 }
                 CommandStatus.SENT -> mainHandler.postDelayed(this, 100L)
@@ -244,55 +295,73 @@ class MainActivity : Activity() {
         sensorManager = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         mediaSessionManager = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
         proximitySensor = sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
         lightSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
         rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+
         val preferences = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
         demoExplicitlyChosen = preferences.getBoolean(PREFERENCE_DEMO_EXPLICIT, false)
+        gesturesEnabled = preferences.getBoolean(PREFERENCE_GESTURES_ENABLED, true)
+        val savedMethodPref = preferences.getString(PREFERENCE_GESTURE_METHOD, null)
+        playPauseGestureMethod = PlayPauseGestureMethod.values()
+            .firstOrNull { it.name == savedMethodPref }
+            ?: if (proximitySensor != null) PlayPauseGestureMethod.PROXIMITY else PlayPauseGestureMethod.LIGHT
+        if (playPauseGestureMethod == PlayPauseGestureMethod.PROXIMITY && proximitySensor == null && lightSensor != null) {
+            playPauseGestureMethod = PlayPauseGestureMethod.LIGHT
+        }
+        invertTiltDirection = preferences.getBoolean(PREFERENCE_INVERT_TILT, false)
+        ambientAnimationsEnabled = preferences.getBoolean(PREFERENCE_AMBIENT_ANIMATIONS, true)
+        reduceMotion = preferences.getBoolean(PREFERENCE_REDUCE_MOTION, false)
+
         demoMode = demoExplicitlyChosen
         currentScreen = when {
             demoMode -> Screen.PLAYER
             hasNotificationAccess() -> Screen.NO_SESSION
             else -> Screen.CONNECT
         }
+
         if (savedInstanceState != null) {
-            demoExplicitlyChosen = savedInstanceState.getBoolean(
-                STATE_DEMO_EXPLICIT,
-                demoExplicitlyChosen
-            )
+            demoExplicitlyChosen = savedInstanceState.getBoolean(STATE_DEMO_EXPLICIT, demoExplicitlyChosen)
             demoMode = demoExplicitlyChosen
+            gesturesEnabled = savedInstanceState.getBoolean(STATE_GESTURES_ENABLED, gesturesEnabled)
             val savedMethod = savedInstanceState.getString(STATE_GESTURE_METHOD)
             playPauseGestureMethod = PlayPauseGestureMethod.values()
-                .firstOrNull { it.name == savedMethod } ?: PlayPauseGestureMethod.PROXIMITY
-            invertTiltDirection = savedInstanceState.getBoolean(STATE_INVERT_TILT, false)
-            ambientAnimationsEnabled = savedInstanceState.getBoolean(STATE_AMBIENT, true)
-            reduceMotion = savedInstanceState.getBoolean(STATE_REDUCE_MOTION, false)
+                .firstOrNull { it.name == savedMethod } ?: playPauseGestureMethod
+            invertTiltDirection = savedInstanceState.getBoolean(STATE_INVERT_TILT, invertTiltDirection)
+            ambientAnimationsEnabled = savedInstanceState.getBoolean(STATE_AMBIENT, ambientAnimationsEnabled)
+            reduceMotion = savedInstanceState.getBoolean(STATE_REDUCE_MOTION, reduceMotion)
+            settingsReturnScreen = Screen.values()
+                .firstOrNull { it.name == savedInstanceState.getString(STATE_SETTINGS_RETURN) }
+                ?: Screen.PLAYER
+            val savedScreen = Screen.values()
+                .firstOrNull { it.name == savedInstanceState.getString(STATE_SCREEN) }
             currentScreen = if (demoMode) {
-                val savedScreen = savedInstanceState.getString(STATE_SCREEN)
-                Screen.values().firstOrNull { it.name == savedScreen } ?: Screen.PLAYER
+                savedScreen ?: Screen.PLAYER
             } else {
-                val savedScreen = savedInstanceState.getString(STATE_SCREEN)
-                val savedDestination = Screen.values().firstOrNull { it.name == savedScreen }
-                if (!hasNotificationAccess()) Screen.CONNECT
-                else if (savedDestination == Screen.SETTINGS || savedDestination == Screen.GUIDE) savedDestination
-                else Screen.NO_SESSION
+                when {
+                    !hasNotificationAccess() -> if (savedScreen == Screen.SETTINGS || savedScreen == Screen.GUIDE) savedScreen else Screen.CONNECT
+                    savedScreen == Screen.SETTINGS || savedScreen == Screen.GUIDE -> savedScreen
+                    else -> Screen.NO_SESSION
+                }
             }
-            gesturesEnabled = false
         }
+
         buildScreen()
-        renderMode()
         renderSensors()
         renderStatus()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(STATE_DEMO_EXPLICIT, demoExplicitlyChosen)
+        outState.putBoolean(STATE_GESTURES_ENABLED, gesturesEnabled)
         outState.putString(STATE_GESTURE_METHOD, playPauseGestureMethod.name)
         outState.putBoolean(STATE_INVERT_TILT, invertTiltDirection)
         outState.putBoolean(STATE_AMBIENT, ambientAnimationsEnabled)
         outState.putBoolean(STATE_REDUCE_MOTION, reduceMotion)
         outState.putString(STATE_SCREEN, currentScreen.name)
+        outState.putString(STATE_SETTINGS_RETURN, settingsReturnScreen.name)
         super.onSaveInstanceState(outState)
     }
 
@@ -303,17 +372,21 @@ class MainActivity : Activity() {
         updateMascotMotionPreferences()
         (mascotView as? SucoSpriteView)?.setAnimationActive(true)
         PixelWaveNotificationListener.addConnectionListener(listenerConnection)
-        updatePermissionStatus()
-        if (demoMode && !demoExplicitlyChosen &&
-            currentScreen == Screen.CONNECT && connectReturnScreen != null &&
-            hasNotificationAccess()
-        ) {
+
+        val grantedNow = hasNotificationAccess()
+        updateConnectStatusText(grantedNow, PixelWaveNotificationListener.connected)
+
+        if (awaitingPermissionGrant && grantedNow) {
+            awaitingPermissionGrant = false
+            val targetWasSettings = connectReturnScreen == Screen.SETTINGS
+            activateExternalMode(keepSettings = targetWasSettings)
+        } else if (demoMode && !demoExplicitlyChosen && currentScreen == Screen.CONNECT && grantedNow) {
             activateExternalMode(keepSettings = connectReturnScreen == Screen.SETTINGS)
-        } else if (!demoMode && !hasNotificationAccess()) {
-            if (connectReturnScreen == null) {
-                connectReturnScreen = if (currentScreen == Screen.SETTINGS || currentScreen == Screen.GUIDE) currentScreen else Screen.NO_SESSION
+        } else if (!demoMode && !grantedNow) {
+            if (currentScreen != Screen.CONNECT && currentScreen != Screen.SETTINGS && currentScreen != Screen.GUIDE) {
+                connectReturnScreen = null
+                navigateTo(Screen.CONNECT)
             }
-            if (currentScreen != Screen.CONNECT) navigateTo(Screen.CONNECT)
         } else if (!demoMode) {
             if (currentScreen == Screen.CONNECT) {
                 val destination = connectReturnScreen ?: Screen.NO_SESSION
@@ -322,6 +395,7 @@ class MainActivity : Activity() {
             }
             beginSessionDiscovery(resetRetries = true)
         }
+
         try {
             selectedController?.let { controller ->
                 playbackState = controller.playbackState
@@ -331,13 +405,14 @@ class MainActivity : Activity() {
             registerSelectedCallback()
         } catch (_: SecurityException) {
             unregisterActiveSessionsListener()
-            updatePermissionStatus()
+            updateConnectStatusText(hasNotificationAccess(), PixelWaveNotificationListener.connected)
             showUnavailableSession(
-                "Acceso revocado; selecciona una sesión después de concederlo.",
-                "Comando desconocido: permiso revocado."
+                "Acceso retirado. Concede el permiso para buscar tu reproductor.",
+                "Acción sin confirmar: falta el permiso de acceso."
             )
         }
         startSensorsIfEligible()
+        updateProgressUi()
     }
 
     override fun onPause() {
@@ -347,14 +422,13 @@ class MainActivity : Activity() {
         sessionPickerDialog?.dismiss()
         mainHandler.removeCallbacks(progressTick)
         if (commandTracker.status == CommandStatus.SENT) {
-            commandText.text =
-                "Comando interrumpido al salir; resultado desconocido y confirmación no garantizada."
+            setCommandFeedback("Acción interrumpida al salir de la app.")
             commandTracker.reset()
         }
         stopSensorsAndReset()
         cancelSessionDiscoveryRetries()
-        proximityStatus = "Desarmado al salir de la app."
-        tiltStatus = "Neutral reiniciado al salir de la app."
+        proximityStatus = "En pausa al salir de la app."
+        tiltStatus = "Posición inicial reiniciada al salir de la app."
         renderSensorPanels(force = true)
         unregisterSelectedCallback()
         unregisterActiveSessionsListener()
@@ -374,53 +448,81 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
-    // API 28–32 fallback; API 33+ uses OnBackInvokedCallback outside the player.
+    private fun isRootScreen(): Boolean = when (currentScreen) {
+        Screen.PLAYER -> true
+        Screen.NO_SESSION -> true
+        Screen.CONNECT -> connectReturnScreen == null
+        Screen.SETTINGS, Screen.GUIDE -> false
+    }
+
+    // API 28-32 fallback; API 33+ uses OnBackInvokedCallback only on non-root screens.
     @SuppressLint("GestureBackNavigation")
     @Deprecated("Deprecated in Android")
     override fun onBackPressed() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && currentScreen != Screen.PLAYER) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU && !isRootScreen()) {
             handleBackNavigation()
+        } else {
+            super.onBackPressed()
         }
-        else super.onBackPressed()
     }
 
     private fun handleBackNavigation() {
         when (currentScreen) {
-            Screen.PLAYER -> finish()
+            Screen.PLAYER, Screen.NO_SESSION -> finish()
             Screen.CONNECT -> {
                 val destination = connectReturnScreen
-                    ?: if (demoMode) Screen.PLAYER else Screen.NO_SESSION
                 connectReturnScreen = null
-                navigateTo(destination)
+                if (destination != null) navigateTo(destination) else finish()
             }
-            Screen.NO_SESSION -> navigateTo(Screen.SETTINGS)
             Screen.GUIDE -> navigateTo(Screen.SETTINGS)
-            Screen.SETTINGS -> when {
-                !demoMode && !hasNotificationAccess() -> {
-                    connectReturnScreen = Screen.SETTINGS
-                    navigateTo(Screen.CONNECT)
+            Screen.SETTINGS -> {
+                val target = when (settingsReturnScreen) {
+                    Screen.PLAYER -> when {
+                        demoMode -> Screen.PLAYER
+                        !hasNotificationAccess() -> Screen.CONNECT
+                        selectedController == null -> Screen.NO_SESSION
+                        else -> Screen.PLAYER
+                    }
+                    Screen.NO_SESSION -> if (demoMode) Screen.PLAYER else if (hasNotificationAccess()) Screen.NO_SESSION else Screen.CONNECT
+                    Screen.CONNECT -> if (demoMode) Screen.PLAYER else if (hasNotificationAccess()) Screen.NO_SESSION else Screen.CONNECT
+                    else -> Screen.PLAYER
                 }
-                !demoMode && selectedController == null -> navigateTo(Screen.NO_SESSION)
-                else -> navigateTo(Screen.PLAYER)
+                navigateTo(target)
             }
         }
     }
 
+    private fun savePreferences() {
+        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(PREFERENCE_DEMO_EXPLICIT, demoExplicitlyChosen)
+            .putBoolean(PREFERENCE_GESTURES_ENABLED, gesturesEnabled)
+            .putString(PREFERENCE_GESTURE_METHOD, playPauseGestureMethod.name)
+            .putBoolean(PREFERENCE_INVERT_TILT, invertTiltDirection)
+            .putBoolean(PREFERENCE_AMBIENT_ANIMATIONS, ambientAnimationsEnabled)
+            .putBoolean(PREFERENCE_REDUCE_MOTION, reduceMotion)
+            .apply()
+    }
+
     private fun buildScreen() {
-        window.statusBarColor = color(BG)
-        window.navigationBarColor = color(BG)
+        configureSystemBars()
         screenHost = FrameLayout(this).apply {
             setBackgroundColor(color(BG))
             setOnApplyWindowInsetsListener { view, insets ->
-                @Suppress("DEPRECATION")
-                val left = insets.systemWindowInsetLeft
-                @Suppress("DEPRECATION")
-                val top = insets.systemWindowInsetTop
-                @Suppress("DEPRECATION")
-                val right = insets.systemWindowInsetRight
-                @Suppress("DEPRECATION")
-                val bottom = insets.systemWindowInsetBottom
-                view.setPadding(left, top, right, bottom)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val bars = insets.getInsets(
+                        WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+                    )
+                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                } else {
+                    @Suppress("DEPRECATION")
+                    view.setPadding(
+                        insets.systemWindowInsetLeft,
+                        insets.systemWindowInsetTop,
+                        insets.systemWindowInsetRight,
+                        insets.systemWindowInsetBottom
+                    )
+                }
                 insets
             }
         }
@@ -429,34 +531,89 @@ class MainActivity : Activity() {
         window.decorView.requestApplyInsets()
     }
 
-    private fun renderScreen() {
-        stopAmbientAnimations()
+    private fun configureSystemBars() {
+        @Suppress("DEPRECATION")
+        run {
+            window.statusBarColor = color(BG)
+            window.navigationBarColor = color(BG)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.insetsController?.setSystemBarsAppearance(
+                0,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+            )
+        }
+    }
+
+    private fun clearViewRefs() {
+        albumTitleText = null
+        albumArtistText = null
+        albumModeText = null
+        albumCover = null
+        progressBar = null
+        progressTimeText = null
+        artworkControls = null
+        artworkImage = null
+        ambientRain = null
+        ambientLamp = null
+        ambientVinyl = null
+        previousButton = null
+        playPauseButton = null
+        nextButton = null
+        hudGestureToggleButton = null
+        hudCalibrateButton = null
+        hudStatusText = null
+        sourceActionChip = null
+        noSessionStatusText = null
+        connectStatusText = null
+        sourceStatusText = null
+        settingsExternalButton = null
+        settingsGoPlayerButton = null
+        settingsCalibrateButton = null
+        settingsMethodProximityBtn = null
+        settingsMethodLightBtn = null
+        settingsMethodNoteText = null
+        settingsSourceDemoBtn = null
+        settingsSourceExternalBtn = null
+        sensorInfoText = null
+        proximityText = null
+        lightText = null
+        tiltText = null
+        diagnosticsPanel = null
+        diagnosticsToggleButton = null
         mascotView = null
         playerMascot = null
+    }
+
+    private fun renderScreen() {
+        stopAmbientAnimations()
+        clearViewRefs()
         screenHost.removeAllViews()
+
         if (currentScreen == Screen.PLAYER) {
             buildPlayerScreen(screenHost)
         } else {
-        val scroll = ScrollView(this).apply {
-            isFillViewport = true
-            clipToPadding = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            val scroll = ScrollView(this).apply {
+                isFillViewport = true
+                clipToPadding = false
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+            }
+            val content = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(10), dp(20), dp(22))
+            }
+            scroll.addView(content)
+            screenHost.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+            when (currentScreen) {
+                Screen.PLAYER -> Unit
+                Screen.NO_SESSION -> buildNoSessionScreen(content)
+                Screen.CONNECT -> buildConnectScreen(content)
+                Screen.GUIDE -> buildGuideScreen(content)
+                Screen.SETTINGS -> buildSettingsScreen(content)
+            }
         }
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(10), dp(20), dp(18))
-        }
-        scroll.addView(content)
-        screenHost.addView(scroll, FrameLayout.LayoutParams(-1, -1))
-        when (currentScreen) {
-            Screen.PLAYER -> Unit
-            Screen.NO_SESSION -> buildNoSessionScreen(content)
-            Screen.CONNECT -> buildConnectScreen(content)
-            Screen.GUIDE -> buildGuideScreen(content)
-            Screen.SETTINGS -> buildSettingsScreen(content)
-        }
-        }
-        renderMode()
+
         renderStatus()
         renderSensors()
         renderSensorPanels(force = true)
@@ -465,6 +622,750 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Api33Back.update(this)
         }
+    }
+
+    private fun buildPlayerScreen(rootHost: FrameLayout) {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(color(BG))
+        }
+
+        // 1. Dedicated top panel: brand header + Now Playing card + live sensor HUD.
+        val topPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(color(BG))
+            setPadding(dp(16), dp(8), dp(16), dp(10))
+        }
+
+        val header = horizontalRow().apply {
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val brandTitle = text("PixelWave", 20f, true, pixelFont()).apply {
+            setTextColor(color(TEXT_PRIMARY))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, dp(8), 0)
+        }
+        header.addView(brandTitle, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val sourceChip = chipButton(
+            if (demoMode) "Conectar música" else "Reproductores",
+            accent = demoMode
+        ) {
+            if (demoMode) exitDemoToConnect() else showSessionPicker()
+        }.apply {
+            contentDescription = if (demoMode) {
+                "Salir del modo demo y conectar tu reproductor de música"
+            } else {
+                "Cambiar aplicación de música"
+            }
+        }
+        sourceActionChip = sourceChip
+        header.addView(sourceChip, LinearLayout.LayoutParams(-2, -2).apply {
+            marginEnd = dp(8)
+        })
+
+        val settingsBtn = chipButton("Ajustes", accent = false) {
+            settingsReturnScreen = Screen.PLAYER
+            navigateTo(Screen.SETTINGS)
+        }.apply {
+            contentDescription = "Abrir ajustes"
+        }
+        header.addView(settingsBtn, LinearLayout.LayoutParams(-2, -2))
+        topPanel.addView(header)
+        topPanel.addView(space(8))
+
+        // Now Playing Card
+        val albumCard = horizontalRow().apply {
+            background = panelBackground(SURFACE, BORDER, 12)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val cover = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
+            outlineProvider = object : android.view.ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: android.graphics.Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, dp(8).toFloat())
+                }
+            }
+        }
+        albumCover = cover
+        albumCard.addView(cover, LinearLayout.LayoutParams(dp(56), dp(56)))
+
+        val details = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }
+        val modeLbl = text("", 12f, true, bodyFont()).apply {
+            setTextColor(color(AMBER))
+            setPadding(0, 0, 0, dp(1))
+        }
+        val titleLbl = text("", 16f, true, bodyFont()).apply {
+            setTextColor(color(TEXT_PRIMARY))
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, dp(1))
+        }
+        val artistLbl = text("", 14f, false, bodyFont()).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, 0, 0)
+        }
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+            progressTintList = ColorStateList.valueOf(color(AMBER))
+            progressBackgroundTintList = ColorStateList.valueOf(color(BORDER))
+            isIndeterminate = false
+            contentDescription = "Progreso de reproducción"
+        }
+        val timeLbl = text("", 12f, false, bodyFont()).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            setPadding(0, dp(3), 0, 0)
+        }
+        albumModeText = modeLbl
+        albumTitleText = titleLbl
+        albumArtistText = artistLbl
+        progressBar = bar
+        progressTimeText = timeLbl
+
+        details.addView(modeLbl, LinearLayout.LayoutParams(-1, -2))
+        details.addView(titleLbl, LinearLayout.LayoutParams(-1, -2))
+        details.addView(artistLbl, LinearLayout.LayoutParams(-1, -2))
+        details.addView(bar, LinearLayout.LayoutParams(-1, dp(6)).apply { topMargin = dp(6) })
+        details.addView(timeLbl, LinearLayout.LayoutParams(-1, -2))
+        albumCard.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
+        topPanel.addView(albumCard, LinearLayout.LayoutParams(-1, -2))
+
+        // Live Sensor HUD bar
+        val hudRow = horizontalRow().apply {
+            background = panelBackground(SURFACE, BORDER, 12)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val gestureChip = chipButton(gestureChipLabel(), accent = false) {
+            toggleGestures()
+        }.apply {
+            contentDescription = if (gesturesEnabled) {
+                "Gestos con sensores activos. Toca para pausar"
+            } else {
+                "Gestos con sensores en pausa. Toca para activar"
+            }
+        }
+        hudGestureToggleButton = gestureChip
+        hudRow.addView(gestureChip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+
+        val hudStatus = text(currentHudMessage(), 12f, false, bodyFont()).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, 0, dp(6), 0)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        hudStatusText = hudStatus
+        hudRow.addView(hudStatus, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val calBtn = chipButton("Calibrar", accent = false) {
+            beginTiltCalibration()
+        }.apply {
+            contentDescription = "Calibrar posición inicial del teléfono"
+            visibility = if (gesturesEnabled && rotationSensor != null) View.VISIBLE else View.GONE
+        }
+        hudCalibrateButton = calBtn
+        hudRow.addView(calBtn, LinearLayout.LayoutParams(-2, -2))
+        topPanel.addView(hudRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        root.addView(topPanel, LinearLayout.LayoutParams(-1, -2))
+
+        // Subtle divider line separating HUD from Midnight Records stage
+        val divider = View(this).apply {
+            setBackgroundColor(color(BORDER))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        root.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
+
+        // 2. Proportional 1:1 Midnight Records stage (never stretched vertically!)
+        val stageFrame = FrameLayout(this).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        artworkControls = stageFrame
+
+        val stageDrawable = drawableId("midnight_stage")
+        val atlas = loadSpriteAtlas()
+        val stageImg = ResponsiveStageImage().apply {
+            setImageResource(
+                if (atlas != null && stageDrawable != 0) stageDrawable else R.drawable.midnight_store
+            )
+            contentDescription = "Escenario Midnight Records con Suco"
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        }
+        artworkImage = stageImg
+        stageFrame.addView(stageImg, FrameLayout.LayoutParams(-1, -1))
+
+        if (atlas != null && stageDrawable != 0) {
+            val mascot = SucoSpriteView(
+                this,
+                atlas,
+                baseX = 170f,
+                baseY = 410f,
+                spriteSize = 110f,
+                stageCoordinates = true,
+                onPressChanged = { target ->
+                    previousButton?.mascotPress = target == StageGeometry.PREVIOUS_X
+                    playPauseButton?.mascotPress = target == StageGeometry.PLAY_X
+                    nextButton?.mascotPress = target == StageGeometry.NEXT_X
+                }
+            ).apply {
+                setMotionPreferences(reduceMotion, systemAnimationScale())
+                setObservedPlayback(observedPlayback())
+            }
+            playerMascot = mascot
+            mascotView = mascot
+        }
+
+        val rain = MidnightRain(this).apply { alpha = 0f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        val lamp = MidnightLamp(this).apply { alpha = 0f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        val vinyl = MidnightVinyl(this).apply { alpha = 0f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        ambientRain = rain
+        ambientLamp = lamp
+        ambientVinyl = vinyl
+        stageFrame.addView(rain, FrameLayout.LayoutParams(0, 0))
+        stageFrame.addView(lamp, FrameLayout.LayoutParams(0, 0))
+        stageFrame.addView(vinyl, FrameLayout.LayoutParams(0, 0))
+
+        val prevBtn = artworkButton("Anterior", Icon.PREVIOUS) {
+            sendCommand(MediaCommand.PREVIOUS, "botón anterior", fromGesture = false)
+        }
+        val playBtn = artworkButton("Reproducir o pausar", Icon.PLAY) {
+            sendToggleCommand("botón reproducir o pausar", fromGesture = false)
+        }
+        val nxtBtn = artworkButton("Siguiente", Icon.NEXT) {
+            sendCommand(MediaCommand.NEXT, "botón siguiente", fromGesture = false)
+        }
+        previousButton = prevBtn
+        playPauseButton = playBtn
+        nextButton = nxtBtn
+        stageFrame.addView(prevBtn, FrameLayout.LayoutParams(0, 0))
+        stageFrame.addView(playBtn, FrameLayout.LayoutParams(0, 0))
+        stageFrame.addView(nxtBtn, FrameLayout.LayoutParams(0, 0))
+
+        playerMascot?.let {
+            it.translationZ = dp(12).toFloat()
+            stageFrame.addView(it, FrameLayout.LayoutParams(-1, -1))
+        }
+
+        stageFrame.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
+            layoutArtworkOverlays(right - left, bottom - top)
+            updateControlAvailability()
+        }
+
+        root.addView(stageFrame, LinearLayout.LayoutParams(-1, 0, 1f))
+        rootHost.addView(root, FrameLayout.LayoutParams(-1, -1))
+        updateControlAvailability()
+        refreshPlayerHudControls()
+    }
+
+    private fun buildNoSessionScreen(content: LinearLayout) {
+        addRootTopBar(content, "Sin reproductor") {
+            settingsReturnScreen = Screen.NO_SESSION
+            navigateTo(Screen.SETTINGS)
+        }
+        content.addView(
+            createWaitingMascot(R.drawable.suco_seated, connecting = false),
+            centeredParams(220)
+        )
+        content.addView(text("Suco está esperando tu música", 18f, true, bodyFont()).apply {
+            setTextColor(color(TEXT_PRIMARY))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(4))
+        })
+        content.addView(text(
+            "Abre Spotify, YouTube Music u otro reproductor en tu teléfono. PixelWave lo detectará automáticamente.",
+            14f
+        ).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            gravity = Gravity.CENTER
+        })
+
+        val statusBox = text("", 14f).apply {
+            setTextColor(color(TEXT_PRIMARY))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = panelBackground(SURFACE, BORDER, 12)
+        }
+        noSessionStatusText = statusBox
+        content.addView(statusBox, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(12)
+            bottomMargin = dp(10)
+        })
+
+        content.addView(button("Buscar reproductor activo", primary = true) {
+            if (!hasNotificationAccess()) {
+                connectReturnScreen = Screen.NO_SESSION
+                navigateTo(Screen.CONNECT)
+            } else {
+                beginSessionDiscovery(resetRetries = true)
+            }
+        }, fullButtonParams())
+
+        content.addView(button("Elegir reproductor de una lista") {
+            showSessionPicker()
+        }, fullButtonParams())
+
+        content.addView(button("Probar en Modo Demo") {
+            useDemoMode()
+            navigateTo(Screen.PLAYER)
+        }, fullButtonParams())
+
+        content.addView(text(
+            "Sin sonido propio, sin acceso a red y con control táctil o por sensores.",
+            12f
+        ).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+        })
+    }
+
+    private fun buildConnectScreen(content: LinearLayout) {
+        if (connectReturnScreen != null) {
+            addSubPageHeader(content, "Conectar música") { handleBackNavigation() }
+        } else {
+            addRootTopBar(content, "Conectar música") {
+                settingsReturnScreen = Screen.CONNECT
+                navigateTo(Screen.SETTINGS)
+            }
+        }
+        content.addView(
+            createWaitingMascot(R.drawable.suco_seated, connecting = true),
+            centeredParams(220)
+        )
+        content.addView(text("Tu música, con Suco", 18f, true, bodyFont()).apply {
+            setTextColor(color(TEXT_PRIMARY))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(4))
+        })
+        content.addView(text(
+            "Android pide acceso a notificaciones para detectar qué música está sonando. PixelWave no lee ni guarda tus notificaciones.",
+            14f
+        ).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            gravity = Gravity.CENTER
+        })
+
+        val statusCard = text("", 13f).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = panelBackground(SURFACE, BORDER, 12)
+        }
+        connectStatusText = statusCard
+        content.addView(statusCard, LinearLayout.LayoutParams(-1, -2).apply {
+            topMargin = dp(12)
+            bottomMargin = dp(6)
+        })
+        updateConnectStatusText(hasNotificationAccess(), PixelWaveNotificationListener.connected)
+
+        content.addView(button("Activar acceso en Android", primary = true) {
+            awaitingPermissionGrant = true
+            openNotificationAccessSettings()
+        }, fullButtonParams())
+
+        content.addView(button("Probar en Modo Demo") {
+            awaitingPermissionGrant = false
+            connectReturnScreen = null
+            useDemoMode()
+            navigateTo(Screen.PLAYER)
+        }, fullButtonParams())
+
+        content.addView(text(
+            "Al activar el interruptor de PixelWave, volverás automáticamente a tu música. Puedes desactivarlo cuando quieras en Ajustes de Android.",
+            12f
+        ).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+        })
+    }
+
+    private fun buildGuideScreen(content: LinearLayout) {
+        addSubPageHeader(content, "Guía de gestos") { handleBackNavigation() }
+        content.addView(text(
+            "Puedes controlar la música moviendo el teléfono o usando los botones de la mesa de Suco.",
+            14f
+        ).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            setPadding(0, 0, 0, dp(6))
+        })
+
+        listOf(
+            Triple(
+                "Pista anterior",
+                "Inclina el teléfono unos 30° a la izquierda desde tu postura normal.",
+                "Regresa a la posición central para preparar el siguiente gesto."
+            ),
+            Triple(
+                "Reproducir o pausar",
+                "Cubre el sensor superior con tu mano entre 0,3 y 1,6 s y retírala.",
+                "Funciona con el sensor de proximidad o con luz ambiental."
+            ),
+            Triple(
+                "Siguiente pista",
+                "Inclina el teléfono unos 30° a la derecha desde tu postura normal.",
+                "Disponible cuando tu reproductor admite avanzar de pista."
+            )
+        ).forEach { (title, body, detail) ->
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = panelBackground(SURFACE, BORDER, 12)
+            }
+            card.addView(text(title, 16f, true, bodyFont()).apply {
+                setTextColor(color(AMBER))
+                setPadding(0, 0, 0, dp(4))
+            })
+            card.addView(text(body, 14f).apply {
+                setTextColor(color(TEXT_PRIMARY))
+                setPadding(0, 0, 0, dp(4))
+            })
+            card.addView(text(detail, 12f).apply {
+                setTextColor(color(TEXT_SECONDARY))
+                setPadding(0, 0, 0, 0)
+            })
+            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
+                topMargin = dp(10)
+            })
+        }
+
+        content.addView(text(
+            "Consejo: si el gesto por luz responde a sombras, cambia al sensor de proximidad en Ajustes.",
+            12f
+        ).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            setPadding(0, dp(14), 0, dp(6))
+        })
+
+        val hasPlayablePlayer = demoMode || (hasNotificationAccess() && selectedController != null)
+        content.addView(button(
+            if (hasPlayablePlayer) "Volver al reproductor" else "Practicar en Modo Demo",
+            primary = true
+        ) {
+            if (!hasPlayablePlayer) useDemoMode()
+            navigateTo(Screen.PLAYER)
+        }, fullButtonParams())
+    }
+
+    private fun buildSettingsScreen(content: LinearLayout) {
+        addSubPageHeader(content, "Ajustes") { handleBackNavigation() }
+
+        // Card 1: Music Source
+        val sourceCard = settingsCard("Fuente de música")
+        val sourceSegment = horizontalRow().apply { gravity = Gravity.CENTER_VERTICAL }
+        val extBtn = segmentButton("Música del teléfono", !demoMode) {
+            switchToExternalSourceFromSettings()
+        }
+        val demoBtn = segmentButton("Modo Demo", demoMode) {
+            useDemoMode()
+            refreshSettingsSourceUi()
+            refreshSettingsCalibrationState()
+        }
+        settingsSourceExternalBtn = extBtn
+        settingsSourceDemoBtn = demoBtn
+        sourceSegment.addView(extBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+        sourceSegment.addView(demoBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        sourceCard.addView(sourceSegment, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        val srcStatus = text("", 13f).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        sourceStatusText = srcStatus
+        sourceCard.addView(srcStatus)
+
+        val extActionBtn = button("Cambiar reproductor") {
+            if (hasNotificationAccess()) showSessionPicker()
+            else {
+                awaitingPermissionGrant = true
+                connectReturnScreen = Screen.SETTINGS
+                openNotificationAccessSettings()
+            }
+        }
+        settingsExternalButton = extActionBtn
+        sourceCard.addView(extActionBtn, fullButtonParams())
+
+        val goPlayerBtn = button("Ir al reproductor", primary = true) {
+            navigateTo(Screen.PLAYER)
+        }
+        settingsGoPlayerButton = goPlayerBtn
+        sourceCard.addView(goPlayerBtn, fullButtonParams())
+        content.addView(sourceCard, cardParams())
+
+        // Card 2: Sensor Gestures
+        val gestureCard = settingsCard("Control por sensores")
+        gestureCard.addView(switchRow(
+            title = "Gestos con sensores",
+            subtitle = "Inclinación lateral y mano sobre el teléfono",
+            checked = gesturesEnabled
+        ) { checked ->
+            if (gesturesEnabled != checked) toggleGestures()
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+
+        gestureCard.addView(text("Gesto de reproducir o pausar", 14f, true, bodyFont()).apply {
+            setTextColor(color(TEXT_PRIMARY))
+            setPadding(0, dp(12), 0, dp(6))
+        })
+
+        val methodSegment = horizontalRow().apply { gravity = Gravity.CENTER_VERTICAL }
+        val proxBtn = segmentButton(
+            "Proximidad",
+            playPauseGestureMethod == PlayPauseGestureMethod.PROXIMITY,
+            enabled = proximitySensor != null
+        ) {
+            selectPlayPauseMethod(PlayPauseGestureMethod.PROXIMITY)
+        }
+        val lightBtn = segmentButton(
+            "Luz ambiental",
+            playPauseGestureMethod == PlayPauseGestureMethod.LIGHT,
+            enabled = lightSensor != null
+        ) {
+            selectPlayPauseMethod(PlayPauseGestureMethod.LIGHT)
+        }
+        settingsMethodProximityBtn = proxBtn
+        settingsMethodLightBtn = lightBtn
+        methodSegment.addView(proxBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+        methodSegment.addView(lightBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        gestureCard.addView(methodSegment)
+
+        val methodNote = text("", 12f).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            setPadding(0, dp(6), 0, dp(4))
+        }
+        settingsMethodNoteText = methodNote
+        gestureCard.addView(methodNote)
+
+        gestureCard.addView(switchRow(
+            title = "Invertir inclinación",
+            subtitle = "Intercambia izquierda y derecha",
+            checked = invertTiltDirection
+        ) { checked ->
+            if (invertTiltDirection != checked) toggleTiltDirection()
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+
+        val gestureActionsRow = horizontalRow().apply { gravity = Gravity.CENTER_VERTICAL }
+        val calBtn = button("Calibrar centro") {
+            beginCalibrationFromSettings()
+        }
+        settingsCalibrateButton = calBtn
+        val guideBtn = button("Guía de uso") {
+            navigateTo(Screen.GUIDE)
+        }
+        gestureActionsRow.addView(calBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
+        gestureActionsRow.addView(guideBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        gestureCard.addView(gestureActionsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
+
+        // Live Sensor Monitor Accordion
+        val diagContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = panelBackground(BG, BORDER, 10)
+            visibility = if (settingsDiagnosticsVisible) View.VISIBLE else View.GONE
+        }
+        diagnosticsPanel = diagContainer
+
+        val sInfo = text("", 12f)
+        val pText = text("", 12f)
+        val lText = text("", 12f)
+        val tText = text("", 12f)
+        sensorInfoText = sInfo
+        proximityText = pText
+        lightText = lText
+        tiltText = tText
+        listOf(sInfo, pText, lText, tText).forEach { diag ->
+            diag.setTextColor(color(TEXT_SECONDARY))
+            diag.setPadding(0, dp(4), 0, dp(4))
+            diagContainer.addView(diag)
+        }
+
+        val diagBtn = button(
+            if (settingsDiagnosticsVisible) "Ocultar monitor de sensores" else "Monitor de sensores en vivo"
+        ) {
+            settingsDiagnosticsVisible = !settingsDiagnosticsVisible
+            diagContainer.visibility = if (settingsDiagnosticsVisible) View.VISIBLE else View.GONE
+            diagnosticsToggleButton?.text = if (settingsDiagnosticsVisible) {
+                "Ocultar monitor de sensores"
+            } else {
+                "Monitor de sensores en vivo"
+            }
+            if (settingsDiagnosticsVisible) {
+                startSensorsIfEligible()
+                renderSensors()
+                renderSensorPanels(force = true)
+            } else {
+                stopSensorsAndReset()
+            }
+        }
+        diagnosticsToggleButton = diagBtn
+        gestureCard.addView(diagBtn, fullButtonParams())
+        gestureCard.addView(diagContainer, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        content.addView(gestureCard, cardParams())
+
+        // Card 3: Stage and Accessibility
+        val appearanceCard = settingsCard("Escenario y movimiento")
+        appearanceCard.addView(switchRow(
+            title = "Efectos ambientales",
+            subtitle = "Lluvia, luz de lámpara y brillo de vinilo",
+            checked = ambientAnimationsEnabled
+        ) { checked ->
+            ambientAnimationsEnabled = checked
+            savePreferences()
+            if (checked && !reduceMotion) startAmbientAnimations() else stopAmbientAnimations()
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(6) })
+
+        appearanceCard.addView(switchRow(
+            title = "Reducir movimiento",
+            subtitle = "Mantiene quietos a Suco y la escena",
+            checked = reduceMotion
+        ) { checked ->
+            reduceMotion = checked
+            savePreferences()
+            if (checked) stopAmbientAnimations() else startAmbientAnimations()
+            updateMascotMotionPreferences()
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        content.addView(appearanceCard, cardParams())
+
+        refreshSettingsSourceUi()
+        refreshSettingsCalibrationState()
+        refreshMethodSelectorUi()
+    }
+
+    private fun switchToExternalSourceFromSettings() {
+        if (!demoMode) {
+            if (hasNotificationAccess()) {
+                beginSessionDiscovery(resetRetries = true)
+                refreshSettingsSourceUi()
+            } else {
+                awaitingPermissionGrant = true
+                connectReturnScreen = Screen.SETTINGS
+                openNotificationAccessSettings()
+            }
+            return
+        }
+        if (hasNotificationAccess()) {
+            activateExternalMode(keepSettings = true)
+        } else {
+            demoExplicitlyChosen = false
+            savePreferences()
+            connectReturnScreen = Screen.SETTINGS
+            navigateTo(Screen.CONNECT)
+        }
+    }
+
+    private fun exitDemoToConnect() {
+        demoExplicitlyChosen = false
+        demoPlaying = false
+        savePreferences()
+        if (hasNotificationAccess()) {
+            activateExternalMode(keepSettings = false)
+        } else {
+            demoMode = false
+            connectReturnScreen = null
+            navigateTo(Screen.CONNECT)
+        }
+    }
+
+    private fun settingsCard(title: String): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        background = panelBackground(SURFACE, BORDER, 12)
+        addView(text(title, 16f, true, bodyFont()).apply {
+            setTextColor(color(TEXT_PRIMARY))
+            setPadding(0, 0, 0, dp(2))
+        })
+    }
+
+    private fun cardParams(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) }
+
+    private fun switchRow(
+        title: String,
+        subtitle: String,
+        checked: Boolean,
+        onToggle: (Boolean) -> Unit
+    ): LinearLayout {
+        val row = horizontalRow().apply {
+            background = panelBackground(SURFACE_ALT, BORDER, 10)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+            isClickable = true
+            isFocusable = true
+        }
+        val labels = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, dp(10), 0)
+        }
+        labels.addView(text(title, 14f, true, bodyFont()).apply {
+            setTextColor(color(TEXT_PRIMARY))
+            setPadding(0, 0, 0, dp(2))
+        })
+        labels.addView(text(subtitle, 12f, false, bodyFont()).apply {
+            setTextColor(color(TEXT_SECONDARY))
+            setPadding(0, 0, 0, 0)
+        })
+        row.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
+
+        val sw = Switch(this).apply {
+            isChecked = checked
+            text = ""
+            contentDescription = title
+            trackDrawable = getDrawable(R.drawable.gesture_toggle_track)
+            thumbDrawable = getDrawable(R.drawable.gesture_toggle_thumb)
+            trackTintList = null
+            thumbTintList = null
+            minWidth = dp(52)
+            minHeight = dp(48)
+            setOnCheckedChangeListener { _, isChecked -> onToggle(isChecked) }
+        }
+        row.setOnClickListener { sw.toggle() }
+        row.addView(sw, LinearLayout.LayoutParams(-2, -2))
+        return row
+    }
+
+    private fun addRootTopBar(content: LinearLayout, title: String, onSettings: () -> Unit) {
+        val header = horizontalRow().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+        }
+        header.addView(text(title, 20f, true, pixelFont()).apply {
+            setTextColor(color(TEXT_PRIMARY))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, dp(8), 0)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        header.addView(chipButton("Ajustes", accent = false, onClick = onSettings).apply {
+            contentDescription = "Abrir ajustes"
+        }, LinearLayout.LayoutParams(-2, -2))
+        content.addView(header)
+        content.addView(space(10))
+    }
+
+    private fun addSubPageHeader(content: LinearLayout, title: String, onBack: () -> Unit) {
+        val header = horizontalRow().apply {
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+        }
+        val back = button("‹") { onBack() }.apply {
+            contentDescription = "Volver"
+            textSize = 24f
+            minWidth = dp(48)
+            minHeight = dp(48)
+        }
+        header.addView(back, LinearLayout.LayoutParams(-2, -2))
+        header.addView(text(title, 20f, true, pixelFont()).apply {
+            setTextColor(color(TEXT_PRIMARY))
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        content.addView(header)
+        content.addView(space(10))
     }
 
     private fun createWaitingMascot(fallbackDrawable: Int, connecting: Boolean): View {
@@ -480,7 +1381,12 @@ class MainActivity : Activity() {
                 connecting = connecting
             ).apply {
                 mascotView = this
-                contentDescription = "Suco sentado, respirando tranquilamente"
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                contentDescription = if (connecting) {
+                    "Suco sentado esperando para conectar tu música"
+                } else {
+                    "Suco sentado descansando"
+                }
                 setMotionPreferences(reduceMotion, systemAnimationScale())
             }
         }
@@ -488,8 +1394,11 @@ class MainActivity : Activity() {
             mascotView = this
             setImageResource(fallbackDrawable)
             scaleType = ImageView.ScaleType.FIT_CENTER
-            contentDescription = if (connecting) "Suco listo para conectar tu música" else
+            contentDescription = if (connecting) {
+                "Suco listo para conectar tu música"
+            } else {
                 "Suco está sentado esperando"
+            }
         }
     }
 
@@ -532,13 +1441,9 @@ class MainActivity : Activity() {
     }
 
     private fun animateAcceptedCommand(command: MediaCommand) {
-        val feedback = if (demoMode) {
-            "Acción simulada: $command."
-        } else {
-            "Comando enviado a la sesión seleccionada."
-        }
-        // The animation is decorative; the accessible command status remains available.
-        commandText.announceForAccessibility(feedback)
+        val label = mediaCommandLabel(command)
+        val feedback = if (demoMode) "Demo: $label." else "Enviado: $label."
+        setCommandFeedback(feedback)
         val targetX = when (command) {
             MediaCommand.PREVIOUS -> StageGeometry.PREVIOUS_X
             MediaCommand.NEXT -> StageGeometry.NEXT_X
@@ -547,452 +1452,51 @@ class MainActivity : Activity() {
         playerMascot?.commandAccepted(targetX)
     }
 
-    private fun buildPlayerScreen(content: FrameLayout) {
-        val overlay = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(6), dp(16), 0)
-        }
-        val header = horizontalRow().apply { gravity = Gravity.CENTER_VERTICAL }
-        header.addView(text("PixelWave", 23f, true, pixelFont()).apply {
-            gravity = Gravity.CENTER_VERTICAL
-        }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        val settings = button("Ajustes") { navigateTo(Screen.SETTINGS) }.apply {
-            minWidth = dp(80)
-            contentDescription = "Abrir ajustes"
-            background = StateListDrawable().apply {
-                fun chip(focused: Boolean, pressed: Boolean) = GradientDrawable().apply {
-                    setColor(colorWithAlpha(if (pressed) SECONDARY else INK, 228))
-                    cornerRadius = dp(16).toFloat()
-                    setStroke(dp(if (focused) 2 else 1), colorWithAlpha(AMBER, if (focused || pressed) 255 else 110))
-                }
-                addState(intArrayOf(android.R.attr.state_pressed), chip(false, true))
-                addState(intArrayOf(android.R.attr.state_focused), chip(true, false))
-                addState(intArrayOf(), chip(false, false))
-            }
-        }
-        header.addView(settings, LinearLayout.LayoutParams(dp(80), dp(48)))
-        overlay.addView(header)
-        overlay.addView(space(5))
-
-        val albumCard = horizontalRow().apply {
-            background = GradientDrawable().apply {
-                setColor(colorWithAlpha(INK, 222))
-                cornerRadius = dp(15).toFloat()
-                setStroke(dp(1), colorWithAlpha(AMBER, 85))
-            }
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        albumCover = ImageView(this).apply {
-            if (demoMode) setImageResource(R.drawable.demo_cover)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            contentDescription = if (demoMode) "Carátula de demostración" else "Carátula de la sesión"
-        }
-        albumCard.addView(albumCover, LinearLayout.LayoutParams(dp(64), dp(64)))
-        val details = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(10), 0, 0, 0)
-        }
-        albumModeText = text("", 10f, true, bodyFont()).apply { setTextColor(color(AMBER)) }
-        albumTitleText = text("", 17f, true, bodyFont()).apply {
-            setTextColor(color(CREAM))
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        albumArtistText = text("", 13f, false, bodyFont()).apply {
-            setTextColor(color(LAVENDER))
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        listOf(albumModeText, albumTitleText, albumArtistText).forEach {
-            it.setPadding(0, 0, 0, 0)
-            details.addView(it, LinearLayout.LayoutParams(-1, -2))
-        }
-        albumCard.addView(details, LinearLayout.LayoutParams(0, -2, 1f))
-        overlay.addView(albumCard, LinearLayout.LayoutParams(-1, -2))
-
-        progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 1000
-            progressTintList = ColorStateList.valueOf(color(LAVENDER))
-            indeterminateTintList = ColorStateList.valueOf(color(LAVENDER))
-            progressBackgroundTintList = ColorStateList.valueOf(color(BORDER))
-            isIndeterminate = true
-            contentDescription = "Progreso de reproducción"
-        }
-        val progressParams = LinearLayout.LayoutParams(-1, dp(8)).apply {
-            topMargin = dp(8)
-        }
-        details.addView(progressBar, progressParams)
-        progressTimeText = text("", 12f, false, bodyFont()).apply {
-            setTextColor(color(MUTED))
-            setPadding(0, dp(3), 0, 0)
-        }
-        details.addView(progressTimeText)
-
-        artworkControls = FrameLayout(this).apply {
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        val stageDrawable = drawableId("midnight_stage")
-        val atlas = loadSpriteAtlas()
-        artworkImage = ResponsiveStageImage().apply {
-            setImageResource(
-                if (atlas != null && stageDrawable != 0) stageDrawable else R.drawable.midnight_store
-            )
-            scaleType = ImageView.ScaleType.FIT_CENTER
-            contentDescription = "Escena Midnight Records con Suco"
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        }
-        artworkControls.addView(artworkImage, FrameLayout.LayoutParams(-1, -1))
-        if (atlas != null && stageDrawable != 0) {
-            playerMascot = SucoSpriteView(
-                this,
-                atlas,
-                baseX = 170f,
-                baseY = 410f,
-                spriteSize = 110f,
-                stageCoordinates = true,
-                onPressChanged = { target ->
-                    if (::previousButton.isInitialized) (previousButton as? ArtworkButton)?.mascotPress = target == StageGeometry.PREVIOUS_X
-                    if (::playPauseButton.isInitialized) (playPauseButton as? ArtworkButton)?.mascotPress = target == StageGeometry.PLAY_X
-                    if (::nextButton.isInitialized) (nextButton as? ArtworkButton)?.mascotPress = target == StageGeometry.NEXT_X
-                }
-            ).apply {
-                setMotionPreferences(reduceMotion, systemAnimationScale())
-                setObservedPlayback(observedPlayback())
-            }
-            mascotView = playerMascot
-        }
-        ambientRain = MidnightRain(this).apply { alpha = 0f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        ambientLamp = MidnightLamp(this).apply { alpha = 0f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        ambientVinyl = MidnightVinyl(this).apply { alpha = 0f; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
-        artworkControls.addView(ambientRain, FrameLayout.LayoutParams(0, 0))
-        artworkControls.addView(ambientLamp, FrameLayout.LayoutParams(0, 0))
-        artworkControls.addView(ambientVinyl, FrameLayout.LayoutParams(0, 0))
-        previousButton = artworkButton("Anterior", Icon.PREVIOUS) {
-            sendCommand(MediaCommand.PREVIOUS, "botón anterior", fromGesture = false)
-        }
-        playPauseButton = artworkButton("Play / pausa", Icon.PLAY) {
-            sendToggleCommand("botón play/pausa", fromGesture = false)
-        }
-        centerGlyphButton = playPauseButton as ArtworkButton
-        nextButton = artworkButton("Siguiente", Icon.NEXT) {
-            sendCommand(MediaCommand.NEXT, "botón siguiente", fromGesture = false)
-        }
-        artworkControls.addView(previousButton, FrameLayout.LayoutParams(0, 0))
-        artworkControls.addView(playPauseButton, FrameLayout.LayoutParams(0, 0))
-        artworkControls.addView(nextButton, FrameLayout.LayoutParams(0, 0))
-        playerMascot?.let {
-            // The paw must appear in front of the raised keys, including their glyphs.
-            it.translationZ = dp(12).toFloat()
-            artworkControls.addView(it, FrameLayout.LayoutParams(-1, -1))
-        }
-        content.addView(artworkControls, FrameLayout.LayoutParams(-1, -1))
-        // A soft top scrim makes title and settings legible without framing the scene.
-        val scrim = View(this).apply {
-            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                intArrayOf(colorWithAlpha(INK, 240), colorWithAlpha(INK, 110), Color.TRANSPARENT))
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        content.addView(scrim, FrameLayout.LayoutParams(-1, dp(220), Gravity.TOP))
-        content.addView(overlay, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
-        artworkControls.addOnLayoutChangeListener { _, left, top, right, bottom, _, _, _, _ ->
-            layoutArtworkOverlays(right - left, bottom - top)
-            updateControlAvailability()
-        }
-
-        commandText = text("", 12f, false, bodyFont()).apply {
-            setTextColor(color(LAVENDER))
-            textSize = 1f
-            alpha = 0.01f
-            isFocusable = true
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            contentDescription = "Estado de comando"
-        }
-        content.addView(commandText, FrameLayout.LayoutParams(dp(1), dp(1), Gravity.BOTTOM))
-        sessionText = text("")
-        playbackText = text("")
-        modeText = text("")
-        permissionText = text("")
-        sensorInfoText = text("")
-        proximityText = text("")
-        lightText = text("")
-        tiltText = text("")
-        updateControlAvailability()
-    }
-
-    private fun buildNoSessionScreen(content: LinearLayout) {
-        addPageHeader(content, "Sin sesión")
-        content.addView(
-            createWaitingMascot(R.drawable.suco_seated, connecting = false),
-            centeredParams(252)
-        )
-        content.addView(text("Suco está esperando", 28f, true, pixelFont()).apply {
-            setTextColor(color(CREAM))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(4))
-        })
-        content.addView(text("Abre un reproductor de música. PixelWave buscará una sesión compatible y la conectará cuando esté disponible.", 16f).apply {
-            setTextColor(color(MUTED))
-            gravity = Gravity.CENTER
-        })
-        val details = text("", 14f).apply {
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            background = panelBackground(PANEL, BORDER, 16)
-        }
-        sessionText = details
-        content.addView(details, LinearLayout.LayoutParams(-1, dp(72)).apply {
-            topMargin = dp(12)
-            bottomMargin = dp(12)
-        })
-        content.addView(button("Volver a comprobar") {
-            if (!hasNotificationAccess()) {
-                connectReturnScreen = Screen.NO_SESSION
-                navigateTo(Screen.CONNECT)
-            } else beginSessionDiscovery(resetRetries = true)
-        }, fullButtonParams())
-        content.addView(button("Elegir sesión manualmente") { showSessionPicker() }, fullButtonParams())
-        content.addView(button("Probar modo demo", primary = true) {
-            useDemoMode()
-            navigateTo(Screen.PLAYER)
-        }, fullButtonParams(primary = true))
-        content.addView(text("Sin audio propio · sin red · gestos desactivados por defecto.", 13f).apply {
-            setTextColor(color(MUTED))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, 0)
-        })
-        playbackText = text("")
-        commandText = text("")
-        modeText = text("")
-        permissionText = text("")
-    }
-
-    private fun buildConnectScreen(content: LinearLayout) {
-        addPageHeader(content, "Conectar música")
-        content.addView(
-            createWaitingMascot(R.drawable.suco_seated, connecting = true),
-            centeredParams(232)
-        )
-        content.addView(text("Tu música, con Suco", 27f, true, pixelFont()).apply {
-            setTextColor(color(CREAM))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, dp(4))
-        })
-        content.addView(text("Android requiere el acceso amplio de notificaciones para mostrar las sesiones multimedia activas. PixelWave no inspecciona ni almacena el contenido de notificaciones.", 16f).apply {
-            setTextColor(color(MUTED))
-            gravity = Gravity.CENTER
-        })
-        content.addView(button("Abrir ajustes de Android", primary = true) {
-            if (connectReturnScreen == null) connectReturnScreen = Screen.NO_SESSION
-            try {
-                startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-            } catch (_: ActivityNotFoundException) {
-                Toast.makeText(this, "Ajustes de acceso no disponibles.", Toast.LENGTH_LONG).show()
-            }
-        }, fullButtonParams(primary = true))
-        content.addView(button("Comprobar acceso y continuar") {
-            if (hasNotificationAccess()) {
-                activateExternalMode(keepSettings = connectReturnScreen == Screen.SETTINGS)
-            } else {
-                permissionText.text = notificationAccessDescription(false, false)
-                Toast.makeText(this, "Concede el acceso manualmente en Ajustes.", Toast.LENGTH_LONG).show()
-            }
-        }, fullButtonParams())
-        content.addView(button("Continuar en modo demo") {
-            connectReturnScreen = null
-            useDemoMode()
-            navigateTo(Screen.PLAYER)
-        }, fullButtonParams())
-        content.addView(text("Puedes revocar el acceso cuando quieras en Ajustes de Android → Acceso a notificaciones.", 13f).apply {
-            setTextColor(color(MUTED))
-            gravity = Gravity.CENTER
-            setPadding(0, dp(10), 0, 0)
-        })
-        sessionText = text("")
-        playbackText = text("")
-        commandText = text("")
-        modeText = text("")
-        permissionText = text("")
-    }
-
-    private fun buildGuideScreen(content: LinearLayout) {
-        addPageHeader(content, "Guía de gestos")
-        content.addView(text("Gestos experimentales, siempre opcionales. Los controles manuales del reproductor siguen disponibles.", 15f).apply {
-            setTextColor(color(MUTED))
-        })
-        listOf(
-            Triple("Izquierda", "Inclina 30° a la izquierda desde la posición calibrada", "PREVIOUS · solo si la sesión permite anterior."),
-            Triple("Centro", "Cubrir bien el sensor, esperar 0,3–1,6 s y descubrirlo", "Play/Pausa con proximidad o luz experimental; mantén el teléfono quieto; las sombras aún pueden imitar una mano."),
-            Triple("Derecha", "Inclina 30° a la derecha desde la posición calibrada", "NEXT · solo si la sesión permite siguiente.")
-        ).forEach { (title, body, action) ->
-            val card = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(14), dp(12), dp(14), dp(12))
-                background = panelBackground(SECONDARY, BORDER, 16)
-            }
-            card.addView(text(title, 18f, true, pixelFont()).apply { setTextColor(color(CREAM)) })
-            card.addView(text(body, 15f).apply { setTextColor(color(LAVENDER)) })
-            card.addView(text(action, 13f).apply { setTextColor(color(MUTED)) })
-            card.minimumHeight = dp(112)
-            content.addView(card, LinearLayout.LayoutParams(-1, -2).apply {
-                topMargin = dp(8)
-            })
-        }
-        content.addView(text("Practica primero en modo demo. La lectura de luz es experimental y no distingue una mano de una sombra.", 14f).apply {
-            setTextColor(color(MUTED))
-            setPadding(0, dp(12), 0, dp(4))
-        })
-        content.addView(button("Practicar en modo demo", primary = true) {
-            useDemoMode()
-            navigateTo(Screen.PLAYER)
-        }, fullButtonParams(primary = true))
-    }
-
-    private fun buildSettingsScreen(content: LinearLayout) {
-        addPageHeader(content, "Ajustes")
-        content.addView(sectionTitle("Fuente de música"))
-        sourceStatusText = text("", 14f).apply {
-            setTextColor(color(MUTED))
-        }
-        content.addView(sourceStatusText)
-        content.addView(button("Elegir fuente") { showMusicSourcePicker() }, fullButtonParams())
-        settingsSessionButton = button("Elegir sesión externa") { showSessionPicker() }
-        content.addView(settingsSessionButton, fullButtonParams())
-        refreshSettingsSourceUi()
-
-        content.addView(sectionTitle("Gestos"))
-        val gestureSwitch = configuredSwitch("Activar gestos (opcional)", gesturesEnabled).apply {
-            contentDescription = "Activar o desactivar gestos"
-            setOnCheckedChangeListener { _, checked ->
-                if (gesturesEnabled != checked) toggleGestures()
-            }
-        }
-        content.addView(gestureSwitch, switchParams())
-        sensorMethodButton = button(sensorMethodLabel()) { showGestureMethodPicker() }
-        content.addView(sensorMethodButton, fullButtonParams())
-        content.addView(text("Proximidad usa el sensor seleccionado; luz es experimental y sensible a sombras. No se garantiza detección fiable en todos los dispositivos.", 13f).apply {
-            setTextColor(color(MUTED))
-        })
-        calibrateButton = button("Calibrar posición neutral") { beginCalibrationFromSettings() }
-        calibrateButton.isEnabled = canCalibrateFromCurrentSource()
-        content.addView(calibrateButton, fullButtonParams())
-        invertTiltButton = button(if (invertTiltDirection) "Invertir tilt: sí" else "Invertir tilt: no") {
-            toggleTiltDirection()
-        }
-        content.addView(invertTiltButton, fullButtonParams())
-
-        val diagnostics = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(8))
-            background = panelBackground(PANEL, BORDER, 14)
-            visibility = View.GONE
-        }
-        sensorInfoText = text("", 13f)
-        proximityText = text("", 13f)
-        lightText = text("", 13f)
-        tiltText = text("", 13f)
-        listOf(sensorInfoText, proximityText, lightText, tiltText).forEach { diagnostic ->
-            diagnostic.setTextColor(color(MUTED))
-            diagnostics.addView(diagnostic)
-        }
-        val diagnosticsButton = button("Estado de sensores · ver detalles") {
-            diagnostics.visibility = if (diagnostics.visibility == View.VISIBLE) View.GONE else View.VISIBLE
-        }
-        content.addView(diagnosticsButton, fullButtonParams())
-        content.addView(diagnostics, LinearLayout.LayoutParams(-1, -2))
-        content.addView(text("Esta pantalla no escucha ni dispara gestos; las lecturas solo se habilitan con gestos activados y la app visible.", 13f).apply {
-            setTextColor(color(MUTED))
-        })
-        content.addView(button("Abrir guía de gestos") { navigateTo(Screen.GUIDE) }, fullButtonParams())
-
-        content.addView(sectionTitle("Apariencia"))
-        val ambientSwitch = configuredSwitch("Animaciones ambientales", ambientAnimationsEnabled).apply {
-            setOnCheckedChangeListener { _, checked ->
-                ambientAnimationsEnabled = checked
-                if (checked && !reduceMotion) startAmbientAnimations() else stopAmbientAnimations()
-            }
-        }
-        content.addView(ambientSwitch, switchParams())
-        val reduceSwitch = configuredSwitch("Reducir movimiento", reduceMotion).apply {
-            setOnCheckedChangeListener { _, checked ->
-                reduceMotion = checked
-                if (checked) stopAmbientAnimations() else startAmbientAnimations()
-                updateMascotMotionPreferences()
-            }
-        }
-        content.addView(reduceSwitch, switchParams())
-        content.addView(text("Las animaciones respetan esta opción y el ajuste de escala de animación del sistema.", 13f).apply {
-            setTextColor(color(MUTED))
-        })
-    }
-
-    private fun addPageHeader(content: LinearLayout, title: String) {
-        val header = horizontalRow().apply { gravity = Gravity.CENTER_VERTICAL }
-        val back = button("‹") {
-            handleBackNavigation()
-        }.apply {
-            contentDescription = "Volver"
-            textSize = 30f
-            minWidth = dp(48)
-        }
-        header.addView(back, LinearLayout.LayoutParams(dp(48), dp(48)))
-        header.addView(text(title, 21f, true, pixelFont()).apply {
-            setTextColor(color(CREAM))
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), 0, 0, 0)
-        }, LinearLayout.LayoutParams(0, dp(48), 1f))
-        content.addView(header)
-        content.addView(space(8))
-    }
-
     private fun navigateTo(screen: Screen) {
-        if (screen != currentScreen && currentScreen == Screen.PLAYER) stopSensorsAndReset()
+        if (screen != currentScreen &&
+            (currentScreen == Screen.PLAYER || currentScreen == Screen.SETTINGS)
+        ) {
+            stopSensorsAndReset()
+        }
         if (screen != Screen.PLAYER) mainHandler.removeCallbacks(progressTick)
         if (currentScreen == Screen.CONNECT && screen != Screen.CONNECT) connectReturnScreen = null
         currentScreen = screen
         renderScreen()
-        if (screen == Screen.PLAYER) startSensorsIfEligible()
+        if (screen == Screen.PLAYER || (screen == Screen.SETTINGS && settingsDiagnosticsVisible)) {
+            startSensorsIfEligible()
+        }
     }
 
-    private fun showMusicSourcePicker() {
-        AlertDialog.Builder(this)
-            .setTitle("Fuente de música")
-            .setSingleChoiceItems(arrayOf("Demo offline", "Sesión multimedia externa"), if (demoMode) 0 else 1) { dialog, which ->
-                dialog.dismiss()
-                if (which == 0) {
-                    useDemoMode()
-                    refreshSettingsSourceUi()
-                } else if (hasNotificationAccess()) {
-                    if (demoMode) activateExternalMode(keepSettings = true)
-                    else {
-                        beginSessionDiscovery(resetRetries = true)
-                        refreshSettingsSourceUi()
-                    }
-                } else {
-                    demoExplicitlyChosen = false
-                    getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-                        .edit()
-                        .putBoolean(PREFERENCE_DEMO_EXPLICIT, false)
-                        .apply()
-                    connectReturnScreen = Screen.SETTINGS
-                    navigateTo(Screen.CONNECT)
-                }
+    private fun openNotificationAccessSettings() {
+        val detailIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).apply {
+                putExtra(
+                    Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                    permissionComponent.flattenToString()
+                )
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
-    }
+        } else null
 
-    private fun showGestureMethodPicker() {
-        AlertDialog.Builder(this)
-            .setTitle("Método de play/pausa")
-            .setSingleChoiceItems(arrayOf("Proximidad", "Luz experimental"), if (playPauseGestureMethod == PlayPauseGestureMethod.PROXIMITY) 0 else 1) { dialog, which ->
-                dialog.dismiss()
-                val requested = if (which == 0) PlayPauseGestureMethod.PROXIMITY else PlayPauseGestureMethod.LIGHT
-                if (requested != playPauseGestureMethod) togglePlayPauseGestureMethod()
+        if (detailIntent != null) {
+            try {
+                startActivity(detailIntent)
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Fall back to general Notification Listener settings below.
+            } catch (_: SecurityException) {
+                // Fall back to general Notification Listener settings below.
             }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } catch (_: ActivityNotFoundException) {
+            awaitingPermissionGrant = false
+            Toast.makeText(
+                this,
+                "Abre Ajustes del teléfono y busca Acceso a notificaciones para activar PixelWave.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
     }
 
     private fun activateExternalMode(keepSettings: Boolean = false) {
@@ -1003,15 +1507,12 @@ class MainActivity : Activity() {
         }
         val returnToSettings = keepSettings || connectReturnScreen == Screen.SETTINGS
         demoExplicitlyChosen = false
-        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(PREFERENCE_DEMO_EXPLICIT, false)
-            .apply()
+        demoPlaying = false
         demoMode = false
+        savePreferences()
         sessionUnavailableMessage = null
         clearSelectedController()
         resetForContextChange()
-        renderMode()
         if (returnToSettings) navigateTo(Screen.SETTINGS)
         else navigateTo(Screen.NO_SESSION)
         beginSessionDiscovery(resetRetries = true)
@@ -1020,10 +1521,7 @@ class MainActivity : Activity() {
 
     private fun useDemoMode() {
         demoExplicitlyChosen = true
-        getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-            .edit()
-            .putBoolean(PREFERENCE_DEMO_EXPLICIT, true)
-            .apply()
+        savePreferences()
         if (!demoMode) {
             sessionPickerDialog?.dismiss()
             cancelSessionDiscoveryRetries()
@@ -1033,52 +1531,90 @@ class MainActivity : Activity() {
             clearSelectedController()
             resetForContextChange()
         }
-        renderMode()
         renderStatus()
         refreshSettingsSourceUi()
+        refreshSettingsCalibrationState()
     }
 
     private fun refreshSettingsSourceUi() {
-        if (!::sourceStatusText.isInitialized || currentScreen != Screen.SETTINGS) return
-        sourceStatusText.text = if (demoMode) {
-            "Demo offline · sin audio real"
+        if (currentScreen != Screen.SETTINGS) return
+        val sourceSummary = if (demoMode) {
+            "Activo: Modo Demo (3 pistas de muestra sin audio real)."
+        } else if (!hasNotificationAccess()) {
+            "Falta conceder el permiso de notificaciones en Android."
         } else {
-            "Sesión externa · ${selectedController?.packageName ?: "ninguna seleccionada"}"
+            val ctrl = selectedController
+            if (ctrl == null) {
+                "Activo: Reproductores del teléfono (ninguno conectado ahora)."
+            } else {
+                "Conectado a ${appDisplayName(ctrl.packageName)}."
+            }
         }
-        settingsSessionButton.visibility = if (demoMode) View.GONE else View.VISIBLE
+        sourceStatusText?.text = sourceSummary
+
+        settingsSourceDemoBtn?.let { styleSegmentButton(it, demoMode, true) }
+        settingsSourceExternalBtn?.let { styleSegmentButton(it, !demoMode, true) }
+
+        settingsExternalButton?.apply {
+            if (demoMode) {
+                visibility = View.GONE
+            } else {
+                visibility = View.VISIBLE
+                text = if (hasNotificationAccess()) "Elegir reproductor" else "Activar acceso en Android"
+            }
+        }
+        settingsGoPlayerButton?.visibility =
+            if (demoMode || (hasNotificationAccess() && selectedController != null)) View.VISIBLE else View.GONE
     }
 
-    private fun configuredSwitch(label: String, checked: Boolean): Switch = Switch(this).apply {
-        text = label
-        isChecked = checked
-        setTextColor(color(CREAM))
-        trackDrawable = getDrawable(R.drawable.gesture_toggle_track)
-        thumbDrawable = getDrawable(R.drawable.gesture_toggle_thumb)
-        trackTintList = null
-        thumbTintList = null
-        isSingleLine = false
-        maxLines = 2
-        minHeight = dp(52)
-        background = panelBackground(PANEL, BORDER, 14)
-        setPadding(dp(12), dp(8), dp(12), dp(8))
+    private fun refreshSettingsCalibrationState() {
+        if (currentScreen != Screen.SETTINGS) return
+        settingsCalibrateButton?.isEnabled = canCalibrateFromCurrentSource()
     }
 
-    private fun switchParams(): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(4)
+    private fun refreshMethodSelectorUi() {
+        if (currentScreen != Screen.SETTINGS) return
+        settingsMethodProximityBtn?.let {
+            styleSegmentButton(
+                it,
+                playPauseGestureMethod == PlayPauseGestureMethod.PROXIMITY,
+                proximitySensor != null
+            )
         }
+        settingsMethodLightBtn?.let {
+            styleSegmentButton(
+                it,
+                playPauseGestureMethod == PlayPauseGestureMethod.LIGHT,
+                lightSensor != null
+            )
+        }
+        settingsMethodNoteText?.text = when {
+            proximitySensor == null && lightSensor == null ->
+                "Este teléfono no incluye sensor de proximidad ni de luz ambiental."
+            playPauseGestureMethod == PlayPauseGestureMethod.PROXIMITY ->
+                "Usa el sensor superior: pasa la mano cerca y retírala."
+            else ->
+                "Usa el sensor de luz (experimental): cubre bien el frente del teléfono y descúbrelo. Las sombras pueden activarlo."
+        }
+    }
 
     private fun startAmbientAnimations() {
         if (!resumed || !ambientAnimationsEnabled || reduceMotion || ambientAnimators.isNotEmpty()) return
         if (!android.animation.ValueAnimator.areAnimatorsEnabled()) return
-        fun animated(target: View, property: String, from: Float, to: Float, durationMs: Long, reverse: Boolean = false): ObjectAnimator =
-            ObjectAnimator.ofFloat(target, property, from, to).apply {
-                duration = durationMs
-                repeatCount = ObjectAnimator.INFINITE
-                repeatMode = if (reverse) ObjectAnimator.REVERSE else ObjectAnimator.RESTART
-                interpolator = if (reverse) android.view.animation.AccelerateDecelerateInterpolator() else android.view.animation.LinearInterpolator()
-                start()
-            }
+        fun animated(
+            target: View,
+            property: String,
+            from: Float,
+            to: Float,
+            durationMs: Long,
+            reverse: Boolean = false
+        ): ObjectAnimator = ObjectAnimator.ofFloat(target, property, from, to).apply {
+            duration = durationMs
+            repeatCount = ObjectAnimator.INFINITE
+            repeatMode = if (reverse) ObjectAnimator.REVERSE else ObjectAnimator.RESTART
+            interpolator = if (reverse) AccelerateDecelerateInterpolator() else LinearInterpolator()
+            start()
+        }
         if (currentScreen == Screen.NO_SESSION || currentScreen == Screen.CONNECT) {
             if (mascotView is SucoSpriteView) {
                 (mascotView as SucoSpriteView).setAnimationActive(true)
@@ -1089,18 +1625,21 @@ class MainActivity : Activity() {
             }
             return
         }
-        if (currentScreen != Screen.PLAYER || !::ambientLamp.isInitialized) return
-        ambientRain.alpha = 1f
-        ambientLamp.alpha = .25f
-        ambientVinylWasPlaying = (demoMode && demoPlaying) ||
-            (!demoMode && playbackState?.state == PlaybackState.STATE_PLAYING)
+        val lamp = ambientLamp ?: return
+        val rain = ambientRain ?: return
+        val vinyl = ambientVinyl ?: return
+        if (currentScreen != Screen.PLAYER) return
+
+        rain.alpha = 1f
+        lamp.alpha = .25f
+        ambientVinylWasPlaying = observedPlayback()
         val animations = mutableListOf(
-            animated(ambientRain, "phase", 0f, 1f, 3100L),
-            animated(ambientLamp, "alpha", .25f, .65f, 2200L, true)
+            animated(rain, "phase", 0f, 1f, 3100L),
+            animated(lamp, "alpha", .25f, .65f, 2200L, true)
         )
         if (ambientVinylWasPlaying) {
-            ambientVinyl.alpha = 1f
-            animations.add(animated(ambientVinyl, "phase", 0f, 1f, 2600L))
+            vinyl.alpha = 1f
+            animations.add(animated(vinyl, "phase", 0f, 1f, 2600L))
         }
         ambientAnimators = animations
     }
@@ -1109,47 +1648,49 @@ class MainActivity : Activity() {
         ambientAnimators.forEach { it.cancel() }
         ambientAnimators = emptyList()
         mascotView?.translationY = 0f
-        if (::ambientLamp.isInitialized) ambientLamp.alpha = 0f
-        if (::ambientRain.isInitialized) ambientRain.alpha = 0f
-        if (::ambientVinyl.isInitialized) ambientVinyl.alpha = 0f
+        ambientLamp?.alpha = 0f
+        ambientRain?.alpha = 0f
+        ambientVinyl?.alpha = 0f
     }
 
     private fun updateProgressUi() {
-        if (!::progressBar.isInitialized || currentScreen != Screen.PLAYER) return
+        val bar = progressBar ?: return
+        val timeLbl = progressTimeText ?: return
+        if (currentScreen != Screen.PLAYER) return
         mainHandler.removeCallbacks(progressTick)
+
         if (demoMode) {
-            progressBar.isIndeterminate = false
-            progressBar.progress = 0
-            progressTimeText.text = "Demo · sin audio real"
+            bar.isIndeterminate = false
+            bar.progress = ((demoPositionMs.toDouble() / DEMO_TRACK_DURATION_MS) * 1000).toInt()
+                .coerceIn(0, 1000)
+            timeLbl.text = "${formatTime(demoPositionMs)} / ${formatTime(DEMO_TRACK_DURATION_MS)} · Muestra visual"
+            if (resumed && demoPlaying) {
+                mainHandler.postDelayed(progressTick, 1_000L)
+            }
             return
         }
+
         val duration = metadata?.getLong(MediaMetadata.METADATA_KEY_DURATION) ?: 0L
         val state = playbackState
         val position = state?.position ?: PlaybackState.PLAYBACK_POSITION_UNKNOWN
-        if (duration <= 0L || position < 0L) {
-            progressBar.isIndeterminate = false
-            progressBar.progress = 0
-            progressTimeText.text = "Progreso no disponible"
+        if (duration <= 0L || position < 0L || state == null) {
+            bar.isIndeterminate = false
+            bar.progress = 0
+            timeLbl.text = "Tiempo no informado por el reproductor"
             return
         }
-        val actualState = state ?: run {
-            progressBar.isIndeterminate = false
-            progressBar.progress = 0
-            progressTimeText.text = "Progreso no disponible"
-            return
-        }
-        progressBar.isIndeterminate = false
-        val adjustedPosition = if (actualState.state == PlaybackState.STATE_PLAYING) {
-            val updatedAt = actualState.lastPositionUpdateTime
+        bar.isIndeterminate = false
+        val adjustedPosition = if (state.state == PlaybackState.STATE_PLAYING) {
+            val updatedAt = state.lastPositionUpdateTime
             val elapsed = if (updatedAt > 0L) {
                 (SystemClock.elapsedRealtime() - updatedAt).coerceAtLeast(0L)
             } else 0L
-            position + (elapsed * actualState.playbackSpeed).toLong()
+            position + (elapsed * state.playbackSpeed).toLong()
         } else position
         val bounded = adjustedPosition.coerceIn(0L, duration)
-        progressBar.progress = ((bounded.toDouble() / duration) * 1000).toInt()
-        progressTimeText.text = "${formatTime(bounded)} / ${formatTime(duration)}"
-        if (resumed && actualState.state == PlaybackState.STATE_PLAYING) {
+        bar.progress = ((bounded.toDouble() / duration) * 1000).toInt()
+        timeLbl.text = "${formatTime(bounded)} / ${formatTime(duration)}"
+        if (resumed && state.state == PlaybackState.STATE_PLAYING) {
             mainHandler.postDelayed(progressTick, 1_000L)
         }
     }
@@ -1160,58 +1701,55 @@ class MainActivity : Activity() {
     }
 
     private fun updateControlAvailability() {
-        if (!::previousButton.isInitialized || currentScreen != Screen.PLAYER) return
+        if (currentScreen != Screen.PLAYER) return
+        val prev = previousButton ?: return
+        val playBtn = playPauseButton ?: return
+        val next = nextButton ?: return
         val state = playbackState
-        previousButton.isEnabled = demoMode ||
-            ((state?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L
-        nextButton.isEnabled = demoMode ||
-            ((state?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L
-        val isPlaying = if (demoMode) demoPlaying else state?.state == PlaybackState.STATE_PLAYING
-        playPauseButton.contentDescription = when {
-            isPlaying -> "Pausar"
-            state != null && state.actions and PlaybackState.ACTION_PLAY_PAUSE != 0L &&
-                state.state == PlaybackState.STATE_NONE ->
-                "Play o pausa; estado desconocido"
-            else -> "Reproducir o pausar"
-        }
-        playPauseButton.isEnabled = demoMode || state != null &&
-            (state.actions and (PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE) != 0L)
-        centerGlyphButton.icon = if (isPlaying) Icon.PAUSE else Icon.PLAY
-    }
 
-    private fun toggleMode() {
-        if (demoMode) {
-            navigateTo(Screen.CONNECT)
-        } else {
-            useDemoMode()
-            navigateTo(Screen.PLAYER)
-        }
+        prev.isEnabled = demoMode ||
+            ((state?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_PREVIOUS) != 0L
+        next.isEnabled = demoMode ||
+            ((state?.actions ?: 0L) and PlaybackState.ACTION_SKIP_TO_NEXT) != 0L
+        val isPlaying = observedPlayback()
+        playBtn.contentDescription = if (isPlaying) "Pausar" else "Reproducir"
+        playBtn.isEnabled = demoMode || state != null &&
+            (state.actions and (PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE) != 0L)
+        playBtn.icon = if (isPlaying) Icon.PAUSE else Icon.PLAY
     }
 
     private fun toggleGestures() {
         gesturesEnabled = !gesturesEnabled
-        if (::gestureButton.isInitialized) {
-            gestureButton.text = if (gesturesEnabled) "Deshabilitar gestos" else "Habilitar gestos"
+        savePreferences()
+        proximityStatus = if (gesturesEnabled) {
+            "Listo: acerca y retira la mano sobre el sensor."
+        } else {
+            "Gestos en pausa."
         }
-        if (::calibrateButton.isInitialized) calibrateButton.isEnabled = canCalibrateFromCurrentSource()
-        proximityStatus = if (gesturesEnabled) "Esperando una transición FAR→NEAR→FAR estable." else
-            "Gestos deshabilitados."
-        tiltStatus = if (gesturesEnabled) "Calibra neutral antes de usar tilt." else
-            "Gestos deshabilitados."
+        tiltStatus = if (gesturesEnabled) {
+            "Calibra tu posición inicial o mantén el teléfono quieto."
+        } else {
+            "Gestos en pausa."
+        }
         stopSensorsAndReset()
         startSensorsIfEligible()
+        refreshPlayerHudControls()
+        refreshSettingsCalibrationState()
         renderSensorPanels(force = true)
     }
 
     private fun beginTiltCalibration() {
         if (!gesturesEnabled || rotationSensor == null) return
         if (!rotationSensorRegistered) {
-            tiltStatus = "Calibración pendiente: vuelve al reproductor para registrar el sensor de rotación."
+            tiltStatus = "Esperando lectura del sensor de inclinación."
+            refreshPlayerHudControls()
             renderSensorPanels(force = true)
             return
         }
         tiltDetector.beginCalibration()
-        tiltStatus = "Calibrando explícitamente: quietud ±3° durante ≥250 ms y ≥8 muestras."
+        tiltStatus = "Calibrando: mantén el teléfono quieto un instante."
+        setCommandFeedback("Calibrando posición central...")
+        refreshPlayerHudControls()
         renderSensorPanels(force = true)
     }
 
@@ -1221,107 +1759,123 @@ class MainActivity : Activity() {
         if (rotationSensorRegistered) {
             beginTiltCalibration()
         } else {
-            tiltStatus = "No se pudo registrar la rotación; calibración no iniciada."
+            tiltStatus = "No se pudo activar el sensor de inclinación."
+            refreshPlayerHudControls()
             renderSensorPanels(force = true)
         }
     }
 
     private fun canCalibrateFromCurrentSource(): Boolean =
         gesturesEnabled && rotationSensor != null &&
-            (demoMode || hasNotificationAccess() && selectedController != null)
+            (demoMode || (hasNotificationAccess() && selectedController != null))
 
-    private fun togglePlayPauseGestureMethod() {
-        val nextMethod = if (playPauseGestureMethod == PlayPauseGestureMethod.PROXIMITY) {
-            PlayPauseGestureMethod.LIGHT
-        } else {
-            PlayPauseGestureMethod.PROXIMITY
-        }
-        val nextSensor = if (nextMethod == PlayPauseGestureMethod.PROXIMITY) {
-            proximitySensor
-        } else {
-            lightSensor
-        }
+    private fun selectPlayPauseMethod(requested: PlayPauseGestureMethod) {
+        if (requested == playPauseGestureMethod) return
+        val nextSensor = if (requested == PlayPauseGestureMethod.PROXIMITY) proximitySensor else lightSensor
         if (nextSensor == null) {
-            lightStatus = if (nextMethod == PlayPauseGestureMethod.LIGHT) {
-                "Luz experimental no disponible: este dispositivo no tiene TYPE_LIGHT."
-            } else {
-                "Proximidad no disponible: este dispositivo no tiene TYPE_PROXIMITY."
-            }
-            renderSensorPanels(force = true)
+            refreshMethodSelectorUi()
             return
         }
-
-        playPauseGestureMethod = nextMethod
+        playPauseGestureMethod = requested
+        savePreferences()
         stopSensorsAndReset()
-        proximityStatus = if (nextMethod == PlayPauseGestureMethod.PROXIMITY) {
-            "Método seleccionado; esperando una lectura FAR para fijar baseline."
+        proximityStatus = if (requested == PlayPauseGestureMethod.PROXIMITY) {
+            "Proximidad activa; esperando mano cerca del sensor."
         } else {
-            "En pausa: luz experimental seleccionada."
+            "En pausa: se eligió luz ambiental."
         }
-        lightStatus = if (nextMethod == PlayPauseGestureMethod.LIGHT) {
-            "Luz experimental seleccionada; necesita ambiente suficientemente iluminado."
+        lightStatus = if (requested == PlayPauseGestureMethod.LIGHT) {
+            "Luz ambiental activa; requiere ambiente iluminado."
         } else {
-            "En pausa: proximidad seleccionada."
+            "En pausa: se eligió proximidad."
         }
-        if (::sensorMethodButton.isInitialized) sensorMethodButton.text = sensorMethodLabel()
         startSensorsIfEligible()
+        refreshMethodSelectorUi()
         renderSensors()
         renderSensorPanels(force = true)
     }
 
-    private fun sensorMethodLabel(): String =
-        "Play/pausa · " +
-            if (playPauseGestureMethod == PlayPauseGestureMethod.PROXIMITY) {
-                "Proximidad"
-            } else {
-                "Luz experimental"
-            }
-
     private fun toggleTiltDirection() {
         invertTiltDirection = !invertTiltDirection
-        if (::invertTiltButton.isInitialized) {
-            invertTiltButton.text = if (invertTiltDirection) "Invertir tilt: sí" else "Invertir tilt: no"
-        }
-        tiltStatus = "Signo ${if (invertTiltDirection) "invertido" else "provisional"}; neutral conservado."
+        savePreferences()
+        tiltStatus = "Dirección ${if (invertTiltDirection) "invertida" else "estándar"}; calibración conservada."
         renderSensorPanels(force = true)
     }
 
-    private fun renderMode() {
-        if (::modeText.isInitialized) modeText.text = if (demoMode) {
-            "Demo offline: no hay audio propio, red ni permiso requerido."
-        } else {
-            "Sesión externa: solo se controla la selección manual."
+    private fun gestureChipLabel(): String =
+        if (gesturesEnabled) "● Gestos ON" else "○ Gestos OFF"
+
+    private fun currentHudMessage(): String {
+        val feedback = lastCommandFeedback
+        if (!feedback.isNullOrBlank()) return feedback
+        if (!gesturesEnabled) return "Sensores en pausa · toca Gestos para activar"
+        return when {
+            rotationSensor != null && !tiltDetector.isCalibrated ->
+                "Calibrando inclinación: mantén quieto el teléfono..."
+            rotationSensor != null && tiltDetector.isArmed ->
+                "Sensores listos · inclina ◀/▶ o cubre arriba"
+            rotationSensor != null && tiltDetector.isCalibrated ->
+                "Vuelve al centro para el siguiente gesto"
+            else ->
+                "Cubre el sensor superior para reproducir o pausar"
         }
-        if (::sessionButton.isInitialized) sessionButton.isEnabled = !demoMode
-        if (::permissionText.isInitialized) {
-            if (demoMode) permissionText.text = "El permiso no se usa en demo."
-            else updatePermissionStatus()
+    }
+
+    private fun setCommandFeedback(message: String) {
+        lastCommandFeedback = message
+        refreshPlayerHudControls()
+    }
+
+    private fun refreshPlayerHudControls() {
+        if (currentScreen != Screen.PLAYER) return
+        hudGestureToggleButton?.apply {
+            text = gestureChipLabel()
+            setTextColor(color(if (gesturesEnabled) MINT else TEXT_SECONDARY))
+            contentDescription = if (gesturesEnabled) {
+                "Gestos con sensores activos. Toca para pausar"
+            } else {
+                "Gestos con sensores en pausa. Toca para activar"
+            }
         }
+        hudCalibrateButton?.visibility =
+            if (gesturesEnabled && rotationSensor != null) View.VISIBLE else View.GONE
+        hudStatusText?.text = currentHudMessage()
+        sourceActionChip?.apply {
+            text = if (demoMode) "Conectar música" else "Reproductores"
+            styleChipButton(this, accent = demoMode)
+        }
+    }
+
+    private fun updateConnectStatusText(accessGranted: Boolean, connected: Boolean) {
+        connectStatusText?.text = notificationAccessDescription(accessGranted, connected)
     }
 
     private fun notificationAccessDescription(accessGranted: Boolean, connected: Boolean): String =
         when {
             !accessGranted ->
-                "Acceso especial amplio no concedido. Android puede entregar notificaciones al servicio; el spike no las inspecciona ni guarda."
+                "Permiso pendiente. PixelWave no lee ni guarda tus notificaciones."
             connected ->
-                "Acceso especial amplio concedido y servicio conectado; el spike no procesa notificaciones."
+                "Permiso activo y servicio conectado."
             else ->
-                "Acceso especial amplio concedido; esperando listener. Android puede entregar notificaciones, que el spike no inspecciona ni guarda."
+                "Permiso concedido; esperando conexión del sistema."
         }
-
-    private fun updatePermissionStatus() {
-        if (!::permissionText.isInitialized || demoMode) return
-        permissionText.text = notificationAccessDescription(
-            hasNotificationAccess(),
-            PixelWaveNotificationListener.connected
-        )
-    }
 
     private fun hasNotificationAccess(): Boolean {
         return try {
             notificationManager.isNotificationListenerAccessGranted(permissionComponent)
         } catch (_: SecurityException) {
             false
+        }
+    }
+
+    private fun appDisplayName(packageName: String): String {
+        return try {
+            val info = packageManager.getApplicationInfo(packageName, 0)
+            packageManager.getApplicationLabel(info).toString()
+        } catch (_: PackageManager.NameNotFoundException) {
+            packageName
+        } catch (_: SecurityException) {
+            packageName
         }
     }
 
@@ -1335,23 +1889,26 @@ class MainActivity : Activity() {
         if (demoMode || !hasNotificationAccess()) return
         activeSessionCount = sessions.size
         if (sessions.isEmpty()) {
-            if (::sessionText.isInitialized && currentScreen == Screen.NO_SESSION) {
-                sessionText.text = "No hay sesiones activas visibles."
+            noSessionStatusText?.text = "No hay reproductores activos ahora. Abre uno y vuelve aquí."
+            if (currentScreen == Screen.PLAYER || currentScreen == Screen.SETTINGS) {
+                Toast.makeText(this, "No se detectaron otros reproductores activos.", Toast.LENGTH_SHORT).show()
             }
             return
         }
         if (sessionPickerDialog?.isShowing == true) return
         val labels = try {
             sessions.map { controller ->
-                val state = controller.playbackState?.let { playbackLabel(it.state) } ?: "desconocido"
-                val actions = controller.playbackState?.actions ?: 0L
-                "${controller.packageName} · $state · ${supportedActions(actions)}"
+                val appName = appDisplayName(controller.packageName)
+                val state = controller.playbackState?.let { playbackLabel(it.state) } ?: "en espera"
+                val title = controller.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                    ?.takeIf { it.isNotBlank() }
+                if (title != null) "$appName ($state) · $title" else "$appName ($state)"
             }.toTypedArray()
         } catch (_: SecurityException) {
-            updatePermissionStatus()
+            updateConnectStatusText(hasNotificationAccess(), PixelWaveNotificationListener.connected)
             showUnavailableSession(
-                "Acceso revocado durante la consulta; estado desconocido.",
-                "Comando desconocido: permiso revocado."
+                "Acceso retirado durante la búsqueda.",
+                "Acción sin confirmar: falta el permiso de acceso."
             )
             return
         }
@@ -1371,8 +1928,8 @@ class MainActivity : Activity() {
     private fun selectSession(controller: MediaController) {
         if (!hasNotificationAccess()) {
             showUnavailableSession(
-                "Permiso revocado; no hay sesión seleccionada.",
-                "Comando desconocido: permiso revocado."
+                "Falta el permiso de notificaciones; no hay reproductor seleccionado.",
+                "Acción sin confirmar: falta el permiso de acceso."
             )
             return
         }
@@ -1384,8 +1941,8 @@ class MainActivity : Activity() {
         }
         if (!stillActive) {
             showUnavailableSession(
-                "La sesión ya no está activa; vuelve a comprobar las sesiones.",
-                "No se envió ningún comando."
+                "Ese reproductor ya no está activo. Intenta buscar de nuevo.",
+                "No se envió ninguna acción."
             )
             return
         }
@@ -1401,17 +1958,17 @@ class MainActivity : Activity() {
             registerSelectedCallback()
         } catch (_: SecurityException) {
             showUnavailableSession(
-                "Acceso revocado durante la selección; elige una sesión después de concederlo.",
-                "Comando desconocido: permiso revocado."
+                "Acceso retirado al conectar. Concede el permiso e intenta otra vez.",
+                "Acción sin confirmar: falta el permiso de acceso."
             )
             return
         }
         sessionUnavailableMessage = null
         sessionPickerDialog?.dismiss()
         connectReturnScreen = null
-        commandText.text = "Sin comando pendiente."
-        proximityStatus = "Sesión nueva; esperando FAR para fijar baseline."
-        tiltStatus = "Sesión nueva; calibra neutral antes de usar tilt."
+        lastCommandFeedback = null
+        proximityStatus = "Conectado; listo para detectar el paso de la mano."
+        tiltStatus = "Conectado; calibrando posición inicial."
         renderSensorPanels(force = true)
         renderStatus()
         navigateTo(if (returnToSettings) Screen.SETTINGS else Screen.PLAYER)
@@ -1421,11 +1978,11 @@ class MainActivity : Activity() {
     private fun refreshSessions() {
         if (!resumed || demoMode || !::mediaSessionManager.isInitialized) return
         if (!hasNotificationAccess()) {
-            updatePermissionStatus()
+            updateConnectStatusText(false, PixelWaveNotificationListener.connected)
             unregisterActiveSessionsListener()
             showUnavailableSession(
-                "Permiso revocado; no hay sesión seleccionada.",
-                "Comando desconocido: permiso revocado."
+                "Permiso retirado; concede el acceso para buscar reproductores.",
+                "Acción sin confirmar: falta el permiso de acceso."
             )
             return
         }
@@ -1435,22 +1992,22 @@ class MainActivity : Activity() {
 
     private fun queryActiveSessions(): List<MediaController>? {
         if (demoMode || !hasNotificationAccess()) {
-            updatePermissionStatus()
+            updateConnectStatusText(hasNotificationAccess(), PixelWaveNotificationListener.connected)
             unregisterActiveSessionsListener()
             showUnavailableSession(
-                "Permiso revocado; concede el acceso para consultar sesiones.",
-                "Comando desconocido: permiso revocado."
+                "Permiso pendiente; concede el acceso para consultar reproductores.",
+                "Acción sin confirmar: falta el permiso de acceso."
             )
             return null
         }
         return try {
             mediaSessionManager.getActiveSessions(permissionComponent)
         } catch (_: SecurityException) {
-            updatePermissionStatus()
+            updateConnectStatusText(false, PixelWaveNotificationListener.connected)
             unregisterActiveSessionsListener()
             showUnavailableSession(
-                "No se puede consultar la sesión hasta conceder el acceso.",
-                "Comando desconocido: permiso revocado."
+                "No se puede detectar la música hasta conceder el acceso.",
+                "Acción sin confirmar: falta el permiso de acceso."
             )
             null
         }
@@ -1459,7 +2016,7 @@ class MainActivity : Activity() {
     private fun beginSessionDiscovery(resetRetries: Boolean) {
         if (!resumed || demoMode || demoExplicitlyChosen) return
         if (!hasNotificationAccess()) {
-            connectReturnScreen = if (currentScreen == Screen.SETTINGS) Screen.SETTINGS else Screen.NO_SESSION
+            connectReturnScreen = if (currentScreen == Screen.SETTINGS) Screen.SETTINGS else null
             navigateTo(Screen.CONNECT)
             return
         }
@@ -1500,10 +2057,10 @@ class MainActivity : Activity() {
             )
             activeSessionsCallback = callback
         } catch (_: SecurityException) {
-            updatePermissionStatus()
+            updateConnectStatusText(false, PixelWaveNotificationListener.connected)
             showUnavailableSession(
-                "Permiso revocado; no se reciben cambios de sesiones.",
-                "Comando desconocido: permiso revocado."
+                "Permiso retirado; no se reciben cambios de reproductores.",
+                "Acción sin confirmar: falta el permiso de acceso."
             )
         }
     }
@@ -1522,11 +2079,11 @@ class MainActivity : Activity() {
     private fun handleActiveSessionsChanged(sessions: List<MediaController>) {
         if (!resumed || demoMode) return
         if (!hasNotificationAccess()) {
-            updatePermissionStatus()
+            updateConnectStatusText(false, PixelWaveNotificationListener.connected)
             unregisterActiveSessionsListener()
             showUnavailableSession(
-                "Permiso revocado; no hay sesión seleccionada.",
-                "Comando desconocido: permiso revocado."
+                "Permiso retirado; concede el acceso para continuar.",
+                "Acción sin confirmar: falta el permiso de acceso."
             )
             return
         }
@@ -1535,8 +2092,8 @@ class MainActivity : Activity() {
         val lostSelected = selected != null && sessions.none { it.sessionToken == selected.sessionToken }
         if (lostSelected) {
             showUnavailableSession(
-                "La sesión seleccionada terminó; buscando otra sesión compatible.",
-                "Comando desconocido: sesión no disponible."
+                "El reproductor anterior se cerró; buscando otro activo.",
+                "El reproductor dejó de estar disponible."
             )
         }
         if (selectedController == null && !demoExplicitlyChosen) {
@@ -1554,32 +2111,34 @@ class MainActivity : Activity() {
     private fun attemptAutomaticSessionSelection(sessions: List<MediaController>) {
         if (!resumed || demoMode || demoExplicitlyChosen || !hasNotificationAccess()) return
         if (sessionPickerDialog?.isShowing == true) return
-        val choice = try { MediaSessionAutoSelector.choose(sessions.map { controller ->
-            val state = controller.playbackState
-            val actions = state?.actions ?: 0L
-            val musicControlMask = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
-                PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
-                PlaybackState.ACTION_SKIP_TO_PREVIOUS
-            AutoSessionCandidate(
-                value = controller,
-                playbackKind = when (state?.state) {
-                    PlaybackState.STATE_PLAYING -> SessionPlaybackKind.PLAYING
-                    PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING -> SessionPlaybackKind.STARTING
-                    PlaybackState.STATE_PAUSED -> SessionPlaybackKind.PAUSED
-                    else -> SessionPlaybackKind.OTHER
-                },
-                hasMetadata = controller.metadata != null,
-                supportsMusicControls = actions and musicControlMask != 0L
-            )
-        }) } catch (_: SecurityException) {
-            updatePermissionStatus()
+        val choice = try {
+            MediaSessionAutoSelector.choose(sessions.map { controller ->
+                val state = controller.playbackState
+                val actions = state?.actions ?: 0L
+                val musicControlMask = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or
+                    PlaybackState.ACTION_PLAY_PAUSE or PlaybackState.ACTION_SKIP_TO_NEXT or
+                    PlaybackState.ACTION_SKIP_TO_PREVIOUS
+                AutoSessionCandidate(
+                    value = controller,
+                    playbackKind = when (state?.state) {
+                        PlaybackState.STATE_PLAYING -> SessionPlaybackKind.PLAYING
+                        PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING -> SessionPlaybackKind.STARTING
+                        PlaybackState.STATE_PAUSED -> SessionPlaybackKind.PAUSED
+                        else -> SessionPlaybackKind.OTHER
+                    },
+                    hasMetadata = controller.metadata != null,
+                    supportsMusicControls = actions and musicControlMask != 0L
+                )
+            })
+        } catch (_: SecurityException) {
+            updateConnectStatusText(hasNotificationAccess(), PixelWaveNotificationListener.connected)
             if (!hasNotificationAccess()) revokeSessionAccess()
             return
         }
         when (choice) {
             AutoSessionChoice.None -> {
                 ambiguitySignature = null
-                if (::sessionText.isInitialized) renderStatus()
+                renderStatus()
             }
             is AutoSessionChoice.Selected -> {
                 ambiguitySignature = null
@@ -1623,8 +2182,8 @@ class MainActivity : Activity() {
             override fun onSessionDestroyed() {
                 if (!isCurrent()) return
                 showUnavailableSession(
-                    "La sesión seleccionada terminó.",
-                    "Comando desconocido: sesión terminada."
+                    "El reproductor seleccionado se cerró.",
+                    "El reproductor dejó de estar disponible."
                 )
                 if (resumed && !demoMode) {
                     cancelSessionDiscoveryRetries()
@@ -1666,93 +2225,93 @@ class MainActivity : Activity() {
         clearSelectedController()
         sessionUnavailableMessage = message
         resetForContextChange()
-        if (::sessionText.isInitialized) sessionText.text = message
-        if (::playbackText.isInitialized) playbackText.text = "Estado: desconocido"
-        if (::commandText.isInitialized) commandText.text = commandMessage
+        noSessionStatusText?.text = message
+        setCommandFeedback(commandMessage)
         if (!demoMode) {
             if (!hasNotificationAccess()) {
-                connectReturnScreen = if (currentScreen == Screen.SETTINGS) {
-                    Screen.SETTINGS
-                } else {
-                    Screen.NO_SESSION
-                }
+                connectReturnScreen = if (currentScreen == Screen.SETTINGS) Screen.SETTINGS else null
                 navigateTo(Screen.CONNECT)
+            } else if (currentScreen == Screen.PLAYER) {
+                navigateTo(Screen.NO_SESSION)
             }
-            else if (currentScreen == Screen.PLAYER) navigateTo(Screen.NO_SESSION)
         }
         refreshSettingsSourceUi()
+        refreshSettingsCalibrationState()
     }
 
     private fun resetForContextChange() {
         stopSensorsAndReset()
         commandTracker.reset()
         mainHandler.removeCallbacks(timeoutTick)
-        if (::commandText.isInitialized) commandText.text = "Sin comando pendiente."
-        proximityStatus = "Desarmado por cambio de contexto."
-        tiltStatus = "Neutral sin calibrar; recalibra explícitamente."
+        lastCommandFeedback = null
+        proximityStatus = "Reiniciado al cambiar de reproductor."
+        tiltStatus = "Posición inicial sin calibrar."
+        refreshPlayerHudControls()
         renderSensorPanels(force = true)
         startSensorsIfEligible()
     }
 
     private fun renderStatus() {
-        if (!::sessionText.isInitialized) return
         if (demoMode) {
-            sessionText.text = "Demo local · pista ${demoTrackIndex + 1} de 3"
-            playbackText.text = "Estado simulado: ${if (demoPlaying) "reproduciendo" else "pausado"}"
-            if (::albumModeText.isInitialized && currentScreen == Screen.PLAYER) {
-                albumModeText.text = "MODO DEMO · SIN AUDIO"
-                albumTitleText.text = listOf("Lluvia de medianoche", "Luces del barrio", "Vinilo al amanecer")[demoTrackIndex]
-                albumArtistText.text = "Midnight Sessions · muestra"
-                albumCover.setImageResource(R.drawable.demo_cover)
-                albumCover.contentDescription = "Carátula de demostración"
+            if (currentScreen == Screen.PLAYER) {
+                albumModeText?.apply {
+                    text = "MODO DEMO · SIN AUDIO REAL"
+                    setTextColor(color(AMBER))
+                }
+                albumTitleText?.text = listOf(
+                    "Lluvia de medianoche",
+                    "Luces del barrio",
+                    "Vinilo al amanecer"
+                )[demoTrackIndex]
+                albumArtistText?.text = "Midnight Sessions · pista ${demoTrackIndex + 1} de 3"
+                albumCover?.apply {
+                    setBackgroundColor(Color.TRANSPARENT)
+                    setImageResource(R.drawable.demo_cover)
+                    contentDescription = "Carátula de demostración"
+                }
             }
         } else {
             val controller = selectedController
             if (controller == null) {
-                sessionText.text = sessionUnavailableMessage
-                    ?: "Buscando un reproductor compatible. Abre tu música y vuelve aquí."
-                playbackText.text = "Sesiones visibles: $activeSessionCount."
-            } else {
-                sessionText.text = "Paquete seleccionado: ${controller.packageName}"
-                val state = playbackState
-                playbackText.text = "Estado observado: ${state?.let { playbackLabel(it.state) } ?: "desconocido"}" +
-                    "\nAcciones soportadas: ${supportedActions(state?.actions ?: 0L)}"
-                if (::albumModeText.isInitialized && currentScreen == Screen.PLAYER) {
-                    albumModeText.text = try {
-                val info = packageManager.getApplicationInfo(controller.packageName, 0)
-                packageManager.getApplicationLabel(info).toString()
-            } catch (_: android.content.pm.PackageManager.NameNotFoundException) {
-                "Música conectada"
-            } catch (_: SecurityException) {
-                "Música conectada"
-            }
-                    albumTitleText.text = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
-                        ?.takeIf { it.isNotBlank() } ?: "Título no disponible"
-                    albumArtistText.text = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
-                        ?.takeIf { it.isNotBlank() } ?: "Artista no disponible"
-                    val artwork = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-                        ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-                    if (artwork == null) {
-                        albumCover.setImageDrawable(null)
-                        albumCover.setBackgroundColor(color(PANEL))
-                        albumCover.contentDescription = "Carátula no disponible"
+                noSessionStatusText?.text = sessionUnavailableMessage
+                    ?: if (activeSessionCount == 0) {
+                        "No se detectó ningún reproductor activo. Inicia una canción en tu app favorita."
                     } else {
-                        albumCover.setBackgroundColor(Color.TRANSPARENT)
-                        albumCover.setImageBitmap(artwork)
-                        albumCover.contentDescription = "Carátula de ${albumTitleText.text}"
+                        "Reproductores detectados: $activeSessionCount. Elige uno para conectarlo."
+                    }
+            } else if (currentScreen == Screen.PLAYER) {
+                val appName = appDisplayName(controller.packageName)
+                albumModeText?.apply {
+                    text = "CONECTADO · $appName"
+                    setTextColor(color(MINT))
+                }
+                albumTitleText?.text = metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
+                    ?.takeIf { it.isNotBlank() } ?: "Título no disponible"
+                albumArtistText?.text = metadata?.getString(MediaMetadata.METADATA_KEY_ARTIST)
+                    ?.takeIf { it.isNotBlank() } ?: "Artista no disponible"
+                val artwork = metadata?.getBitmap(MediaMetadata.METADATA_KEY_ART)
+                    ?: metadata?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+                albumCover?.apply {
+                    if (artwork == null) {
+                        setImageDrawable(null)
+                        setBackgroundColor(color(SURFACE_ALT))
+                        contentDescription = "Carátula no disponible"
+                    } else {
+                        setBackgroundColor(Color.TRANSPARENT)
+                        setImageBitmap(artwork)
+                        contentDescription = "Carátula de ${albumTitleText?.text}"
                     }
                 }
             }
         }
-        if (::commandText.isInitialized && commandTracker.status == CommandStatus.IDLE) {
-            if (commandText.text.isNullOrBlank()) commandText.text = "Sin comando pendiente."
-        }
         updateControlAvailability()
         updateProgressUi()
         updateMascotPlayback()
+        refreshPlayerHudControls()
         refreshSettingsSourceUi()
-        val vinylPlaying = demoMode && demoPlaying ||
-            !demoMode && playbackState?.state == PlaybackState.STATE_PLAYING
+        refreshSettingsCalibrationState()
+
+        val vinylPlaying = observedPlayback()
         if (resumed && currentScreen == Screen.PLAYER &&
             ambientAnimators.isNotEmpty() && vinylPlaying != ambientVinylWasPlaying
         ) {
@@ -1761,55 +2320,56 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun handleProximity(event: SensorEvent, timestampMillis: Long) {
+    private fun handleProximity(event: SensorEvent, timestampMillis: Long, dispatchAction: Boolean) {
         val value = event.values[0]
         val maximum = event.sensor.maximumRange
         latestProximityValue = value
         latestProximityMaxRange = maximum
-        if (gesturesEnabled && proximityDetector.update(value, maximum, timestampMillis)) {
+        if (dispatchAction && gesturesEnabled && proximityDetector.update(value, maximum, timestampMillis)) {
             proximityGestureCount++
-            proximityStatus =
-                "Ciclo FAR→NEAR→FAR #$proximityGestureCount; play/pausa solicitado."
+            proximityStatus = "Gesto #$proximityGestureCount detectado: reproducir o pausar."
             sendToggleCommand("proximidad", fromGesture = true)
         }
         renderProximityPanel(timestampMillis)
     }
 
-    private fun handleLight(event: SensorEvent, timestampMillis: Long) {
+    private fun handleLight(event: SensorEvent, timestampMillis: Long, dispatchAction: Boolean) {
         if (event.values.isEmpty()) return
         val lux = event.values[0]
         latestLux = lux
-        val previousTimestamp = lightDetector.lastInputTimestampMillis
-        val detected = lightDetector.update(lux, timestampMillis)
-        if (lux.isFinite() && lux >= 0f && timestampMillis >= 0L &&
-            previousTimestamp != null && timestampMillis < previousTimestamp
-        ) {
-            cancelLightCallbacks()
-        } else {
-            syncLightCallbacks()
-        }
-        if (detected) {
-            lightGestureCount++
-            refreshLightStatus(detected = true)
-            sendToggleCommand("luz experimental", fromGesture = true)
-        } else {
-            refreshLightStatus()
-        }
-        if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
-            Log.d(
-                LIGHT_LOG_TAG,
-                "lux=$lux baseline=${lightDetector.baselineLux ?: "n/a"} " +
-                    "tMs=$timestampMillis state=${lightDetector.state} detected=$detected"
-            )
+        if (dispatchAction) {
+            val previousTimestamp = lightDetector.lastInputTimestampMillis
+            val detected = lightDetector.update(lux, timestampMillis)
+            if (lux.isFinite() && lux >= 0f && timestampMillis >= 0L &&
+                previousTimestamp != null && timestampMillis < previousTimestamp
+            ) {
+                cancelLightCallbacks()
+            } else {
+                syncLightCallbacks()
+            }
+            if (detected) {
+                lightGestureCount++
+                refreshLightStatus(detected = true)
+                sendToggleCommand("luz ambiental", fromGesture = true)
+            } else {
+                refreshLightStatus()
+            }
+            if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
+                Log.d(
+                    LIGHT_LOG_TAG,
+                    "lux=$lux baseline=${lightDetector.baselineLux ?: "n/a"} " +
+                        "tMs=$timestampMillis state=${lightDetector.state} detected=$detected"
+                )
+            }
         }
         renderLightPanel(timestampMillis, force = true)
     }
 
-    private fun handleRotation(event: SensorEvent, timestampMillis: Long) {
+    private fun handleRotation(event: SensorEvent, timestampMillis: Long, dispatchAction: Boolean) {
         for (value in event.values) {
             if (!value.isFinite()) {
-                tiltDetector.update(Float.NaN, timestampMillis)
-                tiltStatus = "Muestra no finita; calibración reiniciada."
+                if (dispatchAction) tiltDetector.update(Float.NaN, timestampMillis)
+                tiltStatus = "Lectura no válida; calibración reiniciada."
                 renderTiltPanel(timestampMillis)
                 return
             }
@@ -1817,7 +2377,7 @@ class MainActivity : Activity() {
         if (resources.configuration.orientation != Configuration.ORIENTATION_PORTRAIT) {
             tiltDetector.reset()
             latestRollDegrees = null
-            tiltStatus = "Roll requiere la interfaz en retrato; neutral reiniciado."
+            tiltStatus = "La inclinación funciona en vertical; calibración reiniciada."
             renderTiltPanel(timestampMillis)
             return
         }
@@ -1826,16 +2386,21 @@ class MainActivity : Activity() {
         SensorManager.getOrientation(rotationMatrix, orientationValues)
         val rollDegrees = Math.toDegrees(orientationValues[2].toDouble()).toFloat()
         if (!rollDegrees.isFinite()) {
-            tiltDetector.update(Float.NaN, timestampMillis)
-            tiltStatus = "Roll no finito; calibración reiniciada."
+            if (dispatchAction) tiltDetector.update(Float.NaN, timestampMillis)
+            tiltStatus = "Lectura no válida; calibración reiniciada."
             renderTiltPanel(timestampMillis)
             return
         }
         latestRollDegrees = rollDegrees
+        if (!dispatchAction) {
+            renderTiltPanel(timestampMillis)
+            return
+        }
+
         val detected = if (gesturesEnabled) tiltDetector.update(rollDegrees, timestampMillis) else null
         val relativeRoll = tiltDetector.relativeRollDegrees(rollDegrees)
         if (playPauseGestureMethod == PlayPauseGestureMethod.LIGHT && relativeRoll != null &&
-            kotlin.math.abs(relativeRoll) > PalmGestureProfile.LIGHT_MOTION_GUARD_DEGREES
+            abs(relativeRoll) > PalmGestureProfile.LIGHT_MOTION_GUARD_DEGREES
         ) {
             val wasCovered = lightDetector.isActive
             lightDetector.suppressForMotion(timestampMillis, PalmGestureProfile.LIGHT_MOTION_QUIET_MS)
@@ -1847,7 +2412,7 @@ class MainActivity : Activity() {
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             val previousLog = lastTiltLogAt
             if (detected != null || previousLog == null ||
-                timestampMillis >= previousLog && timestampMillis - previousLog >= TILT_LOG_INTERVAL_MS
+                (timestampMillis >= previousLog && timestampMillis - previousLog >= TILT_LOG_INTERVAL_MS)
             ) {
                 Log.d(
                     TILT_LOG_TAG,
@@ -1865,89 +2430,91 @@ class MainActivity : Activity() {
             when (direction) {
                 TiltDirection.LEFT -> {
                     leftTiltCount++
-                    tiltStatus = "Tilt izquierdo #$leftTiltCount detectado; PREVIOUS solicitado."
-                    sendCommand(MediaCommand.PREVIOUS, "tilt izquierdo", fromGesture = true)
+                    tiltStatus = "Inclinación izquierda #$leftTiltCount; pista anterior."
+                    sendCommand(MediaCommand.PREVIOUS, "inclinación izquierda", fromGesture = true)
                 }
                 TiltDirection.RIGHT -> {
                     rightTiltCount++
-                    tiltStatus = "Tilt derecho #$rightTiltCount detectado; NEXT solicitado."
-                    sendCommand(MediaCommand.NEXT, "tilt derecho", fromGesture = true)
+                    tiltStatus = "Inclinación derecha #$rightTiltCount; siguiente pista."
+                    sendCommand(MediaCommand.NEXT, "inclinación derecha", fromGesture = true)
                 }
             }
         } else if (gesturesEnabled && !tiltDetector.isCalibrated) {
-            tiltStatus = "Calibrando: quietud ±3° por ≥250 ms y ≥8 muestras."
+            tiltStatus = "Calibrando: mantén el teléfono quieto un instante."
         } else if (gesturesEnabled && tiltDetector.isArmed) {
-            tiltStatus = "LISTO: umbral sostenido 30°/180 ms."
+            tiltStatus = "Listo: inclina 30° a la izquierda o derecha."
         } else if (gesturesEnabled && tiltDetector.isCalibrated) {
-            tiltStatus =
-                "Vuelve al centro y espera: cooldown 950 ms + 400 ms en ±10° (variación ≤3°)."
+            tiltStatus = "Vuelve al centro y espera un instante."
         }
+        refreshPlayerHudControls()
         renderTiltPanel(timestampMillis)
     }
 
     private fun renderProximityPanel(timestampMillis: Long, force: Boolean = false) {
-        if (!::proximityText.isInitialized) return
+        val target = proximityText ?: return
         val previous = lastProximityUiUpdate
         if (!force && previous != null && timestampMillis - previous < SENSOR_UI_INTERVAL_MS) return
         lastProximityUiUpdate = timestampMillis
-        val raw = latestProximityValue?.toString() ?: "sin muestras"
-        val range = latestProximityMaxRange?.toString() ?: "—"
-        proximityText.text =
-            "Detecciones: $proximityGestureCount · $proximityStatus\nValor crudo: $raw · maxRange: $range\nDebounce experimental: 160 ms; ventana NEAR hasta 1,8 s."
+        val raw = latestProximityValue?.let { "${formatDegrees(it)} cm" } ?: "sin lecturas"
+        val range = latestProximityMaxRange?.let { "${formatDegrees(it)} cm" } ?: "sin rango"
+        target.text = "Proximidad ($proximityGestureCount gestos): $proximityStatus\n" +
+            "Distancia actual: $raw · alcance máx.: $range"
     }
 
     private fun renderTiltPanel(timestampMillis: Long, force: Boolean = false) {
-        if (!::tiltText.isInitialized) return
+        val target = tiltText ?: return
         val previous = lastTiltUiUpdate
         if (!force && previous != null && timestampMillis - previous < SENSOR_UI_INTERVAL_MS) return
         lastTiltUiUpdate = timestampMillis
-        val roll = latestRollDegrees?.let { "${formatDegrees(it)}°" } ?: "sin muestras"
+        val roll = latestRollDegrees?.let { "${formatDegrees(it)}°" } ?: "sin lecturas"
         val relative = latestRollDegrees?.let { tiltDetector.relativeRollDegrees(it) }
             ?.let { "${formatDegrees(it)}°" } ?: "sin calibrar"
         val readiness = when {
-            !tiltDetector.isCalibrated -> "CALIBRANDO"
-            tiltDetector.isArmed -> "LISTO"
-            else -> "Vuelve al centro y espera"
+            !tiltDetector.isCalibrated -> "Calibrando"
+            tiltDetector.isArmed -> "Listo"
+            else -> "Centrando"
         }
-        tiltText.text =
-            "Izquierdo: $leftTiltCount · derecho: $rightTiltCount\nEstado: $readiness · $tiltStatus" +
-                "\nRoll crudo: $roll · relativo a calibración: $relative · signo positivo = derecha provisional" +
-                "${if (invertTiltDirection) " (invertido)" else ""}."
+        target.text = "Inclinación ($readiness): izq. $leftTiltCount, der. $rightTiltCount\n" +
+            "Ángulo: $roll · respecto al centro: $relative" +
+            if (invertTiltDirection) " (dirección invertida)" else ""
     }
 
     private fun renderLightPanel(timestampMillis: Long, force: Boolean = false) {
-        if (!::lightText.isInitialized) return
+        val target = lightText ?: return
         val previous = lastLightUiUpdate
         if (!force && previous != null && timestampMillis - previous < SENSOR_UI_INTERVAL_MS) return
         lastLightUiUpdate = timestampMillis
-        val lux = latestLux?.let { "$it lux" } ?: "sin muestras"
-        val baseline = lightDetector.baselineLux?.let { "$it lux" } ?: "sin calibrar"
-        lightText.text =
-            "Detecciones: $lightGestureCount · $lightStatus\nÚltimo lux: $lux · baseline: $baseline" +
-                "\nCalibración: ${if (lightDetector.isCalibrated) "lista" else "esperando luz"}" +
-                " · activo: ${if (lightDetector.isActive) "sí" else "no"} · estado: ${lightDetector.state}"
+        val lux = latestLux?.let { "${formatDegrees(it)} lux" } ?: "sin lecturas"
+        val baseline = lightDetector.baselineLux?.let { "${formatDegrees(it)} lux" } ?: "sin referencia"
+        val stateLabel = when (lightDetector.state) {
+            LightCoverState.WAITING_FOR_LIGHT -> "esperando luz"
+            LightCoverState.READY -> "listo"
+            LightCoverState.COVERED -> "cubierto"
+            LightCoverState.COOLDOWN -> "en pausa"
+        }
+        target.text = "Luz ambiental ($lightGestureCount gestos · $stateLabel): $lux\n" +
+            "Referencia: $baseline · $lightStatus"
     }
 
     private fun refreshLightStatus(detected: Boolean = false) {
         lightStatus = if (detected) {
-            "Ciclo cubrir→descubrir #$lightGestureCount; play/pausa solicitado."
+            "Gesto #$lightGestureCount detectado: reproducir o pausar."
         } else {
             when (lightDetector.state) {
                 LightCoverState.WAITING_FOR_LIGHT ->
-                    "Esperando ambiente suficientemente iluminado (baseline ≥15 lux)."
+                    "Esperando un lugar más iluminado (mínimo 15 lux)."
                 LightCoverState.READY ->
-                    "LISTO: cubrir hasta ≤33% del baseline y descubrir hasta ≥82%."
+                    "Listo: cubre bien el sensor y vuelve a descubrirlo."
                 LightCoverState.COVERED ->
-                    "Cubierto; esperando recuperar luz suficiente (duración 260–1650 ms)."
-                LightCoverState.COOLDOWN -> "Cooldown de luz experimental: 1250 ms."
+                    "Sensor cubierto; descúbrelo tras una pausa breve (0,3-1,6 s)."
+                LightCoverState.COOLDOWN ->
+                    "Pausa breve entre gestos de luz."
             }
         }
     }
 
     private fun advanceLightTime() {
-        if (!resumed || !gesturesEnabled ||
-            playPauseGestureMethod != PlayPauseGestureMethod.LIGHT
-        ) {
+        if (!resumed || !gesturesEnabled || playPauseGestureMethod != PlayPauseGestureMethod.LIGHT) {
             cancelLightCallbacks()
             return
         }
@@ -1975,9 +2542,7 @@ class MainActivity : Activity() {
 
         val cooldownDeadline = if (lightDetector.state == LightCoverState.COOLDOWN) {
             lightDetector.cooldownDeadlineMillis
-        } else {
-            null
-        }
+        } else null
         if (cooldownDeadline == null) {
             mainHandler.removeCallbacks(lightCooldownRefresh)
             scheduledLightCooldownDeadlineMillis = null
@@ -2006,28 +2571,48 @@ class MainActivity : Activity() {
     }
 
     private fun startSensorsIfEligible() {
-        if (!resumed || currentScreen != Screen.PLAYER || !gesturesEnabled ||
-            sensorsRegistered || !::sensorManager.isInitialized
-        ) return
-        if (!demoMode && (!hasNotificationAccess() || selectedController == null)) {
-            sensorInfoText.text =
-                "Sensores desarmados: en modo externo hace falta permiso y una sesión seleccionada."
+        if (!resumed || sensorsRegistered || !::sensorManager.isInitialized) return
+        val inPlayer = currentScreen == Screen.PLAYER && gesturesEnabled
+        val inMonitor = currentScreen == Screen.SETTINGS && settingsDiagnosticsVisible
+        if (!inPlayer && !inMonitor) return
+
+        if (inPlayer && !demoMode && (!hasNotificationAccess() || selectedController == null)) {
+            sensorInfoText?.text = "Sensores en pausa: falta permiso y elegir un reproductor."
             return
         }
+
+        sensorMonitorMode = inMonitor
+        if (inMonitor) {
+            val pReg = proximitySensor?.let {
+                sensorManager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
+            } ?: false
+            val lReg = lightSensor?.let {
+                sensorManager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
+            } ?: false
+            val rReg = rotationSensor?.let {
+                sensorManager.registerListener(sensorListener, it, SensorManager.SENSOR_DELAY_UI)
+            } ?: false
+            rotationSensorRegistered = rReg
+            sensorsRegistered = pReg || lReg || rReg
+            renderSensors()
+            renderSensorPanels(force = true)
+            return
+        }
+
         val playPauseSensor = when (playPauseGestureMethod) {
             PlayPauseGestureMethod.PROXIMITY -> proximitySensor
             PlayPauseGestureMethod.LIGHT -> lightSensor
         }
         if (playPauseSensor == null) {
             if (playPauseGestureMethod == PlayPauseGestureMethod.LIGHT) {
-                lightStatus = "Luz experimental no disponible: este dispositivo no tiene TYPE_LIGHT."
+                lightStatus = "Este teléfono no tiene sensor de luz ambiental."
             } else {
-                proximityStatus = "Proximidad no disponible: este dispositivo no tiene TYPE_PROXIMITY."
+                proximityStatus = "Este teléfono no tiene sensor de proximidad."
             }
         }
         val rotation = rotationSensor
         if (playPauseSensor == null && rotation == null) {
-            sensorInfoText.text = "Método seleccionado y rotación: sensores ausentes."
+            sensorInfoText?.text = "Sensores de gestos no disponibles en este dispositivo."
             proximityStatus = "No disponible."
             lightStatus = "No disponible."
             tiltStatus = "No disponible."
@@ -2044,35 +2629,30 @@ class MainActivity : Activity() {
         sensorsRegistered = playPauseRegistered || rotationRegistered
         renderSensors()
         if (!sensorsRegistered) {
-            proximityStatus = "Registro del sensor no disponible."
-            lightStatus = "Registro del sensor no disponible."
-            tiltStatus = "Registro del sensor no disponible."
+            proximityStatus = "No se pudo activar el sensor."
+            lightStatus = "No se pudo activar el sensor."
+            tiltStatus = "No se pudo activar el sensor."
         }
         renderSensorPanels(force = true)
     }
 
     private fun renderSensors() {
-        if (!::sensorInfoText.isInitialized) return
-        sensorInfoText.text = buildString {
-            append("Método Play/Pausa seleccionado: ")
+        val target = sensorInfoText ?: return
+        target.text = buildString {
+            append("Proximidad: ")
+            append(proximitySensor?.let { "disponible (alcance ${formatDegrees(it.maximumRange)} cm)" } ?: "no disponible")
+            append("\nLuz ambiental: ")
+            append(lightSensor?.let { "disponible (${it.name})" } ?: "no disponible")
+            append("\nInclinación: ")
+            append(rotationSensor?.let { "disponible (${it.name})" } ?: "no disponible")
+            append("\nLectura actual: ")
             append(
-                when (playPauseGestureMethod) {
-                    PlayPauseGestureMethod.PROXIMITY ->
-                        proximitySensor?.let { "proximidad disponible, maxRange=${it.maximumRange}" }
-                            ?: "proximidad ausente"
-                    PlayPauseGestureMethod.LIGHT ->
-                        lightSensor?.let { "luz experimental disponible (${it.name})" }
-                            ?: "luz experimental ausente"
+                when {
+                    sensorsRegistered && sensorMonitorMode -> "activa en modo monitor (solo lectura)"
+                    sensorsRegistered -> "activa en reproductor"
+                    else -> "detenida"
                 }
             )
-            append("\nProximidad: ")
-            append(proximitySensor?.let { "disponible, maxRange=${it.maximumRange}" } ?: "ausente")
-            append("\nLuz: ")
-            append(lightSensor?.let { "disponible (${it.name})" } ?: "ausente")
-            append("\nRotación: ")
-            append(rotationSensor?.let { "${it.name}, maxRange=${it.maximumRange}" } ?: "ausente")
-            append("\nMuestreo: ")
-            append(if (sensorsRegistered) "activo mientras la app está visible" else "detenido")
         }
     }
 
@@ -2083,19 +2663,18 @@ class MainActivity : Activity() {
         }
         sensorsRegistered = false
         rotationSensorRegistered = false
+        sensorMonitorMode = false
         proximityDetector.reset()
         lightDetector.reset()
         tiltDetector.reset()
         latestLux = null
         lastLightUiUpdate = null
         lightStatus = if (gesturesEnabled) {
-            "Detector reiniciado; esperando ambiente suficientemente iluminado."
+            "Esperando un ambiente iluminado."
         } else {
-            "Gestos deshabilitados."
+            "Gestos en pausa."
         }
-        if (::sensorInfoText.isInitialized) {
-            renderSensors()
-        }
+        renderSensors()
         renderSensorPanels(force = true)
     }
 
@@ -2106,12 +2685,12 @@ class MainActivity : Activity() {
             return
         }
         if (commandTracker.status == CommandStatus.SENT) {
-            commandText.text = waitingDescription()
+            setCommandFeedback(waitingDescription())
             return
         }
         val controller = selectedController
         if (controller == null || !hasNotificationAccess()) {
-            commandText.text = "No enviado: requiere permiso vigente y una sesión seleccionada."
+            setCommandFeedback("Falta permiso o elegir un reproductor.")
             if (!hasNotificationAccess()) revokeSessionAccess()
             return
         }
@@ -2133,8 +2712,7 @@ class MainActivity : Activity() {
                 sendCommand(desiredCommand, source, fromGesture)
             actions and PlaybackState.ACTION_PLAY_PAUSE != 0L ->
                 sendPlayPauseMediaKey(controller, source, fromGesture)
-            else -> commandText.text =
-                "No enviado: estado desconocido o sin flag PLAY_PAUSE; no se elige play/pause arbitrariamente."
+            else -> setCommandFeedback("Este reproductor no admite alternar reproducción desde aquí.")
         }
     }
 
@@ -2144,7 +2722,7 @@ class MainActivity : Activity() {
         fromGesture: Boolean
     ) {
         if (fromGesture && !gesturesEnabled) {
-            commandText.text = "Detectado por $source; no enviado: gestos deshabilitados."
+            setCommandFeedback("Gesto ignorado: los sensores están en pausa.")
             return
         }
         if (demoMode) {
@@ -2152,11 +2730,15 @@ class MainActivity : Activity() {
                 MediaCommand.PLAY -> demoPlaying = true
                 MediaCommand.PAUSE -> demoPlaying = false
                 MediaCommand.PLAY_PAUSE -> demoPlaying = !demoPlaying
-                MediaCommand.NEXT -> demoTrackIndex = (demoTrackIndex + 1) % DEMO_TRACK_COUNT
-                MediaCommand.PREVIOUS ->
+                MediaCommand.NEXT -> {
+                    demoTrackIndex = (demoTrackIndex + 1) % DEMO_TRACK_COUNT
+                    demoPositionMs = 0L
+                }
+                MediaCommand.PREVIOUS -> {
                     demoTrackIndex = (demoTrackIndex + DEMO_TRACK_COUNT - 1) % DEMO_TRACK_COUNT
+                    demoPositionMs = 0L
+                }
             }
-            commandText.text = "Demo simulada: $command; no audio real ni comando externo."
             animateAcceptedCommand(command)
             renderStatus()
             return
@@ -2166,12 +2748,12 @@ class MainActivity : Activity() {
             return
         }
         if (commandTracker.status == CommandStatus.SENT) {
-            commandText.text = waitingDescription()
+            setCommandFeedback(waitingDescription())
             return
         }
         val controller = selectedController
         if (controller == null || !hasNotificationAccess()) {
-            commandText.text = "No enviado: requiere permiso vigente y una sesión seleccionada."
+            setCommandFeedback("Falta permiso o elegir un reproductor.")
             if (!hasNotificationAccess()) revokeSessionAccess()
             return
         }
@@ -2186,11 +2768,11 @@ class MainActivity : Activity() {
             MediaCommand.PLAY_PAUSE -> PlaybackState.ACTION_PLAY_PAUSE
         }
         if (actions and requiredFlag == 0L) {
-            commandText.text = "${commandOrigin(source, fromGesture)}; no enviado: $command no está soportado."
+            setCommandFeedback("Este reproductor no admite ${mediaCommandLabel(command)}.")
             return
         }
         if (!commandTracker.begin(command, SystemClock.elapsedRealtime(), state?.state, metadataKey(metadata))) {
-            commandText.text = waitingDescription()
+            setCommandFeedback(waitingDescription())
             return
         }
         try {
@@ -2201,18 +2783,18 @@ class MainActivity : Activity() {
                 MediaCommand.PREVIOUS -> controller.transportControls.skipToPrevious()
                 MediaCommand.PLAY_PAUSE -> return
             }
-            commandText.text = sentDescription(source, command.name, fromGesture)
+            setCommandFeedback(sentDescription(source, mediaCommandLabel(command), fromGesture))
             scheduleCommandTimeout()
             animateAcceptedCommand(command)
         } catch (_: SecurityException) {
             commandTracker.reset()
-            commandText.text = "Envío bloqueado por revocación del permiso."
+            setCommandFeedback("Envío bloqueado porque se retiró el permiso.")
             revokeSessionAccess()
         } catch (_: IllegalStateException) {
             commandTracker.reset()
             showUnavailableSession(
-                "La sesión dejó de estar disponible; elige otra manualmente.",
-                "Resultado desconocido; sesión no disponible."
+                "El reproductor dejó de estar disponible; elige otro.",
+                "El reproductor ya no responde."
             )
         }
     }
@@ -2223,21 +2805,21 @@ class MainActivity : Activity() {
         fromGesture: Boolean
     ) {
         if (fromGesture && !gesturesEnabled) {
-            commandText.text = "Detectado por $source; no enviado: gestos deshabilitados."
+            setCommandFeedback("Gesto ignorado: los sensores están en pausa.")
             return
         }
         if (commandTracker.status == CommandStatus.SENT) {
-            commandText.text = waitingDescription()
+            setCommandFeedback(waitingDescription())
             return
         }
         if (selectedController !== controller || !hasNotificationAccess()) {
-            commandText.text = "No enviado: requiere permiso vigente y la sesión elegida."
+            setCommandFeedback("Falta permiso o elegir un reproductor.")
             if (!hasNotificationAccess()) revokeSessionAccess()
             return
         }
         val actions = playbackState?.actions ?: 0L
         if (actions and PlaybackState.ACTION_PLAY_PAUSE == 0L) {
-            commandText.text = "No enviado: la sesión no declara ACTION_PLAY_PAUSE."
+            setCommandFeedback("Este reproductor no permite reproducir o pausar desde aquí.")
             return
         }
         if (!commandTracker.begin(
@@ -2247,7 +2829,7 @@ class MainActivity : Activity() {
                 metadataKey(metadata)
             )
         ) {
-            commandText.text = waitingDescription()
+            setCommandFeedback(waitingDescription())
             return
         }
 
@@ -2259,51 +2841,47 @@ class MainActivity : Activity() {
             )
             if (!downAccepted) {
                 commandTracker.reset()
-                commandText.text = "El media key no fue aceptado por la sesión."
+                setCommandFeedback("El reproductor no aceptó el control multimedia.")
                 return
             }
             val upTime = SystemClock.uptimeMillis()
             val upAccepted = controller.dispatchMediaButtonEvent(
                 KeyEvent(downTime, upTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0)
             )
-            commandText.text = sentDescription(
-                source,
-                "PLAY_PAUSE dirigido (down aceptado, up ${if (upAccepted) "aceptado" else "sin confirmación"})",
-                fromGesture
-            )
+            setCommandFeedback(sentDescription(source, "reproducir o pausar", fromGesture))
             scheduleCommandTimeout()
             if (upAccepted) animateAcceptedCommand(MediaCommand.PLAY_PAUSE)
         } catch (_: SecurityException) {
             if (downAccepted) {
-                commandText.text = "Media key pudo llegar a la sesión; permiso revocado, resultado desconocido."
+                setCommandFeedback("Permiso retirado durante la acción; resultado sin confirmar.")
                 revokeSessionAccess()
             } else {
                 commandTracker.reset()
-                commandText.text = "Media key bloqueado por revocación del permiso."
+                setCommandFeedback("Acción bloqueada porque se retiró el permiso.")
                 revokeSessionAccess()
             }
         } catch (_: IllegalStateException) {
             if (downAccepted) {
                 showUnavailableSession(
-                    "La sesión terminó durante el media key.",
-                    "Resultado desconocido; la sesión terminó."
+                    "El reproductor se cerró durante la acción.",
+                    "Resultado sin confirmar; el reproductor se cerró."
                 )
             } else {
                 commandTracker.reset()
                 showUnavailableSession(
-                    "La sesión ya no está disponible.",
-                    "Resultado desconocido; sesión no disponible."
+                    "El reproductor ya no está disponible.",
+                    "Resultado sin confirmar; el reproductor no está disponible."
                 )
             }
         }
     }
 
     private fun revokeSessionAccess() {
-        updatePermissionStatus()
+        updateConnectStatusText(hasNotificationAccess(), PixelWaveNotificationListener.connected)
         unregisterActiveSessionsListener()
         showUnavailableSession(
-            "Permiso revocado o sesión no disponible; selecciona de nuevo tras concederlo.",
-            "Comando desconocido; permiso revocado."
+            "Permiso retirado o reproductor no disponible.",
+            "Acción sin confirmar: falta el permiso de acceso."
         )
     }
 
@@ -2312,17 +2890,22 @@ class MainActivity : Activity() {
         mainHandler.postDelayed(timeoutTick, 100L)
     }
 
-    private fun sentDescription(source: String, command: String, fromGesture: Boolean): String =
-        "${commandOrigin(source, fromGesture)}; $command enviado a la sesión elegida. Espera máx. 2 s; la confirmación no está garantizada."
+    private fun mediaCommandLabel(command: MediaCommand): String = when (command) {
+        MediaCommand.PLAY -> "reproducir"
+        MediaCommand.PAUSE -> "pausar"
+        MediaCommand.PLAY_PAUSE -> "reproducir o pausar"
+        MediaCommand.NEXT -> "siguiente pista"
+        MediaCommand.PREVIOUS -> "pista anterior"
+    }
 
-    private fun commandOrigin(source: String, fromGesture: Boolean): String =
-        if (fromGesture) "Gesto detectado por $source" else "Acción manual desde $source"
+    private fun sentDescription(source: String, actionLabel: String, fromGesture: Boolean): String =
+        if (fromGesture) "Gesto ($source): $actionLabel" else "Control ($source): $actionLabel"
 
     private fun waitingDescription(): String =
-        "Hay un comando pendiente; espera su observación o timeout de 2 s. No se reemplaza."
+        "Esperando respuesta del reproductor..."
 
     private fun timeoutDescription(): String =
-        "Timeout de 2 s: estado desconocido; la confirmación no está garantizada."
+        "El reproductor tardó en responder; verifica si aplicó el cambio."
 
     private fun updateCommandObservation() {
         val status = commandTracker.observe(
@@ -2332,12 +2915,11 @@ class MainActivity : Activity() {
         )
         when (status) {
             CommandStatus.CONFIRMED -> {
-                commandText.text =
-                    "Cambio compatible observado en estado/metadata; no prueba causalidad ni garantiza éxito."
+                setCommandFeedback("El reproductor respondió correctamente.")
                 mainHandler.removeCallbacks(timeoutTick)
             }
             CommandStatus.UNKNOWN -> {
-                commandText.text = timeoutDescription()
+                setCommandFeedback(timeoutDescription())
                 mainHandler.removeCallbacks(timeoutTick)
             }
             else -> Unit
@@ -2354,17 +2936,7 @@ class MainActivity : Activity() {
         PlaybackState.STATE_STOPPED -> "detenido"
         PlaybackState.STATE_BUFFERING -> "cargando"
         PlaybackState.STATE_NONE -> "sin estado"
-        else -> "desconocido ($state)"
-    }
-
-    private fun supportedActions(actions: Long): String {
-        val names = mutableListOf<String>()
-        if (actions and PlaybackState.ACTION_PLAY != 0L) names.add("play")
-        if (actions and PlaybackState.ACTION_PAUSE != 0L) names.add("pause")
-        if (actions and PlaybackState.ACTION_PLAY_PAUSE != 0L) names.add("play/pause")
-        if (actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L) names.add("next")
-        if (actions and PlaybackState.ACTION_SKIP_TO_PREVIOUS != 0L) names.add("previous")
-        return names.takeIf { it.isNotEmpty() }?.joinToString() ?: "ninguna informada"
+        else -> "en espera"
     }
 
     private fun formatDegrees(value: Float): String = String.format("%.1f", value)
@@ -2391,21 +2963,16 @@ class MainActivity : Activity() {
 
     private fun text(
         value: String,
-        size: Float = 16f,
+        size: Float = 14f,
         bold: Boolean = false,
         font: Typeface = bodyFont()
     ): TextView = TextView(this).apply {
         text = value
         textSize = size
         typeface = if (bold) Typeface.create(font, Typeface.BOLD) else font
-        setTextColor(color(CREAM))
-        setPadding(0, dp(7), 0, dp(7))
+        setTextColor(color(TEXT_PRIMARY))
+        setPadding(0, dp(4), 0, dp(4))
         gravity = Gravity.START
-    }
-
-    private fun sectionTitle(value: String): TextView = text(value, 18f, true, pixelFont()).apply {
-        setTextColor(color(CREAM))
-        setPadding(0, dp(18), 0, dp(4))
     }
 
     private fun horizontalRow(): LinearLayout = LinearLayout(this).apply {
@@ -2420,11 +2987,8 @@ class MainActivity : Activity() {
     private fun centeredParams(height: Int): LinearLayout.LayoutParams =
         LinearLayout.LayoutParams(-1, dp(height)).apply { gravity = Gravity.CENTER_HORIZONTAL }
 
-    private fun fullButtonParams(primary: Boolean = false): LinearLayout.LayoutParams =
-        LinearLayout.LayoutParams(-1, -2).apply {
-            topMargin = dp(6)
-            if (primary) bottomMargin = dp(4)
-        }
+    private fun fullButtonParams(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) }
 
     private fun panelBackground(fill: Int, stroke: Int, radiusDp: Int): GradientDrawable =
         GradientDrawable().apply {
@@ -2437,56 +3001,131 @@ class MainActivity : Activity() {
         Button(this).apply {
             text = label
             textSize = 14f
-            typeface = bodyFont()
-            setTextColor(color(CREAM))
+            typeface = Typeface.create(bodyFont(), if (primary) Typeface.BOLD else Typeface.NORMAL)
             isAllCaps = false
-            minHeight = dp(52)
-            setPadding(dp(10), dp(8), dp(10), dp(8))
+            minHeight = dp(48)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            val enabledTextColor = color(if (primary) INK else TEXT_PRIMARY)
+            val disabledTextColor = colorWithAlpha(if (primary) INK else TEXT_SECONDARY, 125)
+            setTextColor(
+                ColorStateList(
+                    arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+                    intArrayOf(disabledTextColor, enabledTextColor)
+                )
+            )
             background = StateListDrawable().apply {
                 addState(
+                    intArrayOf(-android.R.attr.state_enabled),
+                    GradientDrawable().apply {
+                        setColor(colorWithAlpha(SURFACE_ALT, 130))
+                        cornerRadius = dp(10).toFloat()
+                        setStroke(dp(1), colorWithAlpha(BORDER, 130))
+                    }
+                )
+                addState(
                     intArrayOf(android.R.attr.state_pressed),
-                    panelBackground(if (primary) CREAM else SECONDARY, AMBER, 14)
+                    panelBackground(if (primary) TEXT_PRIMARY else SURFACE_ALT, AMBER, 10)
                 )
                 addState(
                     intArrayOf(android.R.attr.state_focused),
-                    panelBackground(if (primary) AMBER else PANEL, AMBER, 14)
+                    panelBackground(if (primary) AMBER else SURFACE_ALT, AMBER, 10)
                 )
                 addState(
                     intArrayOf(),
-                    panelBackground(if (primary) AMBER else PANEL, if (primary) AMBER else BORDER, 14)
+                    panelBackground(if (primary) AMBER else SURFACE_ALT, if (primary) AMBER else BORDER, 10)
                 )
             }
-            if (primary) setTextColor(color(INK))
             setOnClickListener { action() }
         }
 
-    private fun ambientOverlay(tint: Int, isOval: Boolean): View = View(this).apply {
-        background = GradientDrawable().apply {
-            shape = if (isOval) GradientDrawable.OVAL else GradientDrawable.RECTANGLE
-            setColor(tint)
+    private fun chipButton(label: String, accent: Boolean, onClick: () -> Unit): Button =
+        Button(this).apply {
+            text = label
+            textSize = 12f
+            typeface = Typeface.create(bodyFont(), Typeface.BOLD)
+            isAllCaps = false
+            minHeight = dp(48)
+            minWidth = dp(48)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            styleChipButton(this, accent)
+            setOnClickListener { onClick() }
         }
-        alpha = 0f
-        isClickable = false
-        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+
+    private fun styleChipButton(btn: Button, accent: Boolean) {
+        btn.setTextColor(color(if (accent) INK else TEXT_PRIMARY))
+        btn.background = StateListDrawable().apply {
+            addState(
+                intArrayOf(android.R.attr.state_pressed),
+                panelBackground(if (accent) TEXT_PRIMARY else SURFACE_ALT, AMBER, 10)
+            )
+            addState(
+                intArrayOf(android.R.attr.state_focused),
+                panelBackground(if (accent) AMBER else SURFACE, AMBER, 10)
+            )
+            addState(
+                intArrayOf(),
+                panelBackground(if (accent) AMBER else SURFACE, if (accent) AMBER else BORDER, 10)
+            )
+        }
+    }
+
+    private fun segmentButton(
+        label: String,
+        selected: Boolean,
+        enabled: Boolean = true,
+        onClick: () -> Unit
+    ): Button = Button(this).apply {
+        text = label
+        textSize = 14f
+        isAllCaps = false
+        minHeight = dp(48)
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        isEnabled = enabled
+        styleSegmentButton(this, selected, enabled)
+        setOnClickListener { onClick() }
+    }
+
+    private fun styleSegmentButton(btn: Button, selected: Boolean, enabled: Boolean) {
+        btn.isEnabled = enabled
+        btn.typeface = Typeface.create(bodyFont(), if (selected) Typeface.BOLD else Typeface.NORMAL)
+        btn.setTextColor(
+            when {
+                !enabled -> colorWithAlpha(TEXT_SECONDARY, 120)
+                selected -> color(INK)
+                else -> color(TEXT_PRIMARY)
+            }
+        )
+        btn.background = when {
+            !enabled -> GradientDrawable().apply {
+                setColor(colorWithAlpha(SURFACE_ALT, 110))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), colorWithAlpha(BORDER, 110))
+            }
+            selected -> panelBackground(AMBER, AMBER, 10)
+            else -> panelBackground(SURFACE_ALT, BORDER, 10)
+        }
     }
 
     private fun layoutArtworkOverlays(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
         val g = StageGeometry(width.toFloat(), height.toFloat())
-        positionArtElement(ambientRain, 220, 5, 110, 297, g)
-        positionArtElement(ambientLamp, 132, 65, 76, 70, g)
-        positionArtElement(ambientVinyl, 45, 273, 75, 22, g)
-        positionArtElement(previousButton, 4, 410, 108, 58, g)
-        positionArtElement(playPauseButton, 116, 410, 108, 58, g)
-        positionArtElement(nextButton, 228, 410, 108, 58, g)
+        ambientRain?.let { positionArtElement(it, 220f, 5f, 110f, 297f, g) }
+        ambientLamp?.let { positionArtElement(it, 132f, 65f, 76f, 70f, g) }
+        ambientVinyl?.let { positionArtElement(it, 45f, 273f, 75f, 22f, g) }
+        // Centers remain at 58, 170, 282 while keeping >= 12 stage units (~14dp) gap between targets.
+        previousButton?.let { positionArtElement(it, 8f, 410f, 100f, 58f, g) }
+        playPauseButton?.let { positionArtElement(it, 120f, 410f, 100f, 58f, g) }
+        nextButton?.let { positionArtElement(it, 232f, 410f, 100f, 58f, g) }
     }
 
-    private fun positionArtElement(view: View, x: Int, y: Int, w: Int, h: Int, g: StageGeometry) {
-        val left = g.x(x.toFloat()).toInt()
-        val top = g.y(y.toFloat()).toInt()
-        val right = g.x((x + w).toFloat()).toInt()
-        val bottom = g.y((y + h).toFloat()).toInt()
-        view.layoutParams = FrameLayout.LayoutParams(right - left, bottom - top, Gravity.TOP or Gravity.LEFT).apply {
+    private fun positionArtElement(view: View, x: Float, y: Float, w: Float, h: Float, g: StageGeometry) {
+        val left = g.x(x).toInt()
+        val top = g.y(y).toInt()
+        val right = g.x(x + w).toInt()
+        val bottom = g.y(y + h).toInt()
+        val targetW = (right - left).coerceAtLeast(1)
+        val targetH = if (view is ArtworkButton) (bottom - top).coerceAtLeast(dp(48)) else (bottom - top).coerceAtLeast(1)
+        view.layoutParams = FrameLayout.LayoutParams(targetW, targetH, Gravity.TOP or Gravity.LEFT).apply {
             leftMargin = left
             topMargin = top
         }
@@ -2496,31 +3135,39 @@ class MainActivity : Activity() {
         label: String,
         icon: Icon,
         action: () -> Unit
-    ): Button = ArtworkButton(label, icon).apply {
+    ): ArtworkButton = ArtworkButton(label, icon).apply {
         contentDescription = label
         setOnClickListener { action() }
         setOnFocusChangeListener { _, _ -> invalidate() }
     }
 
-    /** Draws full bleed, extending only the scenery above the counter. */
+    /** Draws the Midnight Records stage with uniform 1:1 proportions (no vertical stretch). */
     private inner class ResponsiveStageImage : ImageView(this@MainActivity) {
         private val artPaint = Paint().apply { isFilterBitmap = false }
         override fun onDraw(canvas: Canvas) {
             val bitmap = (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
-            if (bitmap == null) { super.onDraw(canvas); return }
+            if (bitmap == null) {
+                super.onDraw(canvas)
+                return
+            }
             val g = StageGeometry(width.toFloat(), height.toFloat())
-            val split = (bitmap.height * g.split / 510f).toInt()
-            val dstSplit = g.y(g.split).toInt().toFloat()
             canvas.drawColor(color(BG))
-            canvas.drawBitmap(bitmap, android.graphics.Rect(0, 0, bitmap.width, split),
-                android.graphics.RectF(g.x(0f), 0f, g.x(340f), dstSplit), artPaint)
-            canvas.drawBitmap(bitmap, android.graphics.Rect(0, split, bitmap.width, bitmap.height),
-                android.graphics.RectF(g.x(0f), dstSplit, g.x(340f), height.toFloat()), artPaint)
+            canvas.drawBitmap(
+                bitmap,
+                Rect(0, 0, bitmap.width, bitmap.height),
+                RectF(
+                    g.x(0f),
+                    g.y(0f),
+                    g.x(StageGeometry.STAGE_WIDTH),
+                    g.y(StageGeometry.STAGE_HEIGHT)
+                ),
+                artPaint
+            )
         }
     }
 
     private inner class ArtworkButton(
-        private val label: String,
+        label: String,
         initialIcon: Icon
     ) : Button(this@MainActivity) {
         var icon: Icon = initialIcon
@@ -2532,39 +3179,43 @@ class MainActivity : Activity() {
             }
 
         var mascotPress: Boolean = false
-            set(value) { if (field != value) { field = value; invalidate() } }
+            set(value) {
+                if (field != value) {
+                    field = value
+                    invalidate()
+                }
+            }
 
-        private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val pixelPaint = Paint().apply {
+            isAntiAlias = false
             style = Paint.Style.FILL
-            strokeCap = Paint.Cap.ROUND
-            strokeJoin = Paint.Join.ROUND
         }
 
         init {
             text = ""
             minWidth = 0
-            minHeight = 0
+            minHeight = dp(48)
             setPadding(0, 0, 0, 0)
             background = StateListDrawable().apply {
                 addState(
                     intArrayOf(android.R.attr.state_pressed),
                     GradientDrawable().apply {
-                        setColor(colorWithAlpha(if (icon == Icon.PLAY || icon == Icon.PAUSE) INK else CREAM, 30))
-                        cornerRadius = dp(12).toFloat()
-                        setStroke(dp(1), colorWithAlpha(AMBER, 210))
+                        setColor(colorWithAlpha(if (icon == Icon.PLAY || icon == Icon.PAUSE) INK else TEXT_PRIMARY, 36))
+                        cornerRadius = dp(10).toFloat()
+                        setStroke(dp(1), colorWithAlpha(AMBER, 220))
                     }
                 )
                 addState(
                     intArrayOf(android.R.attr.state_focused),
                     GradientDrawable().apply {
                         setColor(Color.TRANSPARENT)
-                        cornerRadius = dp(12).toFloat()
+                        cornerRadius = dp(10).toFloat()
                         setStroke(dp(2), color(AMBER))
                     }
                 )
                 addState(intArrayOf(), GradientDrawable().apply {
                     setColor(Color.TRANSPARENT)
-                    cornerRadius = dp(12).toFloat()
+                    cornerRadius = dp(10).toFloat()
                 })
             }
             isFocusable = true
@@ -2575,82 +3226,135 @@ class MainActivity : Activity() {
 
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
-            val scale = width / 108f * 1.25f
             val centerX = width / 2f
-            val centerY = height / 2f - width * (7f / 108f) + if (mascotPress) width * 0.025f else 0f
+            val centerY = height / 2f - width * 0.055f + if (mascotPress) width * 0.025f else 0f
             if (mascotPress) {
-                iconPaint.color = colorWithAlpha(AMBER, 165)
-                iconPaint.style = Paint.Style.STROKE
-                iconPaint.strokeWidth = dp(2).toFloat()
-                canvas.drawRoundRect(width * .09f, height * .08f, width * .91f, height * .79f,
-                    dp(12).toFloat(), dp(12).toFloat(), iconPaint)
-                iconPaint.style = Paint.Style.FILL
+                pixelPaint.color = colorWithAlpha(AMBER, 170)
+                pixelPaint.style = Paint.Style.STROKE
+                pixelPaint.strokeWidth = dp(2).toFloat()
+                canvas.drawRoundRect(
+                    width * .08f,
+                    height * .08f,
+                    width * .92f,
+                    height * .79f,
+                    dp(10).toFloat(),
+                    dp(10).toFloat(),
+                    pixelPaint
+                )
+                pixelPaint.style = Paint.Style.FILL
             }
-            canvas.save()
-            canvas.translate(centerX, centerY)
-            canvas.scale(scale, scale)
-            iconPaint.color = if (icon == Icon.PLAY || icon == Icon.PAUSE) color(INK) else color(CREAM)
-            iconPaint.alpha = if (isEnabled) 255 else 150
-            when (icon) {
-                Icon.PREVIOUS -> {
-                    canvas.drawRect(-9f, -10f, -6f, 10f, iconPaint)
-                    canvas.drawPath(Path().apply {
-                        moveTo(10f, -11f)
-                        lineTo(-5f, 0f)
-                        lineTo(10f, 11f)
-                        close()
-                    }, iconPaint)
-                }
-                Icon.PLAY -> canvas.drawPath(Path().apply {
-                    moveTo(-7f, -12f)
-                    lineTo(14f, 0f)
-                    lineTo(-7f, 12f)
-                    close()
-                }, iconPaint)
-                Icon.PAUSE -> {
-                    canvas.drawRoundRect(-9f, -11f, -3f, 11f, 1.5f, 1.5f, iconPaint)
-                    canvas.drawRoundRect(3f, -11f, 9f, 11f, 1.5f, 1.5f, iconPaint)
-                }
-                Icon.NEXT -> {
-                    canvas.drawPath(Path().apply {
-                        moveTo(-10f, -11f)
-                        lineTo(5f, 0f)
-                        lineTo(-10f, 11f)
-                        close()
-                    }, iconPaint)
-                    canvas.drawRect(6f, -10f, 9f, 10f, iconPaint)
+
+            // Crisp 9x9 pixel-art transport glyphs matching Suco's pixel grid.
+            val grid = when (icon) {
+                Icon.PREVIOUS -> PIXEL_PREVIOUS
+                Icon.PLAY -> PIXEL_PLAY
+                Icon.PAUSE -> PIXEL_PAUSE
+                Icon.NEXT -> PIXEL_NEXT
+            }
+            val unit = ((width / 100f) * 2.5f).coerceAtLeast(2f)
+            val cols = grid[0].length
+            val rows = grid.size
+            val originX = centerX - (cols * unit) / 2f
+            val originY = centerY - (rows * unit) / 2f
+
+            pixelPaint.color = if (icon == Icon.PLAY || icon == Icon.PAUSE) color(INK) else color(TEXT_PRIMARY)
+            pixelPaint.alpha = if (isEnabled) 255 else 135
+            for (r in 0 until rows) {
+                val line = grid[r]
+                for (c in 0 until cols) {
+                    if (line[c] == '#') {
+                        val px = originX + c * unit
+                        val py = originY + r * unit
+                        canvas.drawRect(px, py, px + unit + 0.35f, py + unit + 0.35f, pixelPaint)
+                    }
                 }
             }
-            canvas.restore()
         }
     }
 
     companion object {
-        private const val BG = 0x221D32
-        private const val PANEL = 0x34283F
-        private const val BORDER = 0x624B66
-        private const val SECONDARY = 0x483451
-        private const val CREAM = 0xF8E3CB
+        private const val BG = 0x181424
+        private const val SURFACE = 0x241E34
+        private const val SURFACE_ALT = 0x302846
+        private const val BORDER = 0x483D63
+        private const val TEXT_PRIMARY = 0xFAF0E4
+        private const val TEXT_SECONDARY = 0xD5CBE6
         private const val AMBER = 0xF8B66B
-        private const val LAVENDER = 0xAAA0D8
-        private const val MUTED = 0xC4B4CF
-        private const val INK = 0x261C2C
+        private const val MINT = 0x7AD9A8
+        private const val INK = 0x181424
+
         private const val COMMAND_TIMEOUT_MS = 2_000L
         private const val DEMO_TRACK_COUNT = 3
+        private const val DEMO_TRACK_DURATION_MS = 30_000L
         private const val LIGHT_COVER_TIMEOUT_MS = PalmGestureProfile.LIGHT_MAX_COVER_MS + 1L
         private const val SENSOR_UI_INTERVAL_MS = 150L
         private const val LIGHT_LOG_TAG = "PixelWaveLight"
         private const val TILT_LOG_TAG = "PixelWaveTilt"
         private const val TILT_LOG_INTERVAL_MS = 50L
+
         private const val PREFERENCES_NAME = "pixelwave_preferences"
         private const val PREFERENCE_DEMO_EXPLICIT = "demo_explicitly_chosen"
+        private const val PREFERENCE_GESTURES_ENABLED = "gestures_enabled"
+        private const val PREFERENCE_GESTURE_METHOD = "gesture_method"
+        private const val PREFERENCE_INVERT_TILT = "invert_tilt"
+        private const val PREFERENCE_AMBIENT_ANIMATIONS = "ambient_animations"
+        private const val PREFERENCE_REDUCE_MOTION = "reduce_motion"
+
         private const val STATE_DEMO_EXPLICIT = "ui_demo_explicit"
+        private const val STATE_GESTURES_ENABLED = "ui_gestures_enabled"
         private const val STATE_GESTURE_METHOD = "ui_gesture_method"
         private const val STATE_INVERT_TILT = "ui_invert_tilt"
         private const val STATE_AMBIENT = "ui_ambient"
         private const val STATE_REDUCE_MOTION = "ui_reduce_motion"
         private const val STATE_SCREEN = "ui_screen"
+        private const val STATE_SETTINGS_RETURN = "ui_settings_return"
+
         private val SESSION_DISCOVERY_RETRY_DELAYS_MS = longArrayOf(300L, 800L, 1_600L)
+
+        private val PIXEL_PLAY = arrayOf(
+            "##.......",
+            "####.....",
+            "######...",
+            "########.",
+            "#########",
+            "########.",
+            "######...",
+            "####.....",
+            "##......."
+        )
+        private val PIXEL_PAUSE = arrayOf(
+            "###...###",
+            "###...###",
+            "###...###",
+            "###...###",
+            "###...###",
+            "###...###",
+            "###...###",
+            "###...###",
+            "###...###"
+        )
+        private val PIXEL_PREVIOUS = arrayOf(
+            "##.....##",
+            "##....###",
+            "##..#####",
+            "##.######",
+            "#########",
+            "##.######",
+            "##..#####",
+            "##....###",
+            "##.....##"
+        )
+        private val PIXEL_NEXT = arrayOf(
+            "##.....##",
+            "###....##",
+            "#####..##",
+            "######.##",
+            "#########",
+            "######.##",
+            "#####..##",
+            "###....##",
+            "##.....##"
+        )
     }
 
     private enum class PlayPauseGestureMethod {
@@ -2677,7 +3381,7 @@ class MainActivity : Activity() {
     private object Api33Back {
         fun update(activity: MainActivity) {
             val registered = activity.systemBackCallback as? OnBackInvokedCallback
-            if (activity.currentScreen == Screen.PLAYER) {
+            if (activity.isRootScreen()) {
                 if (registered != null) {
                     activity.onBackInvokedDispatcher.unregisterOnBackInvokedCallback(registered)
                     activity.systemBackCallback = null
