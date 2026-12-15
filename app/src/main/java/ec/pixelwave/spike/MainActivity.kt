@@ -247,6 +247,7 @@ class MainActivity : Activity() {
                 )
             }
             if (connected && !demoMode && resumed) {
+                sessionUnavailableMessage = null
                 beginSessionDiscovery(resetRetries = true)
             }
         }
@@ -374,6 +375,7 @@ class MainActivity : Activity() {
         PixelWaveNotificationListener.addConnectionListener(listenerConnection)
 
         val grantedNow = hasNotificationAccess()
+        if (grantedNow) sessionUnavailableMessage = null
         updateConnectStatusText(grantedNow, PixelWaveNotificationListener.connected)
 
         if (awaitingPermissionGrant && grantedNow) {
@@ -643,12 +645,19 @@ class MainActivity : Activity() {
         val brandTitle = text("PixelWave", 20f, true, pixelFont()).apply {
             setTextColor(color(TEXT_PRIMARY))
             gravity = Gravity.CENTER_VERTICAL
+            maxLines = 1
+            setAutoSizeTextTypeUniformWithConfiguration(
+                14,
+                20,
+                1,
+                android.util.TypedValue.COMPLEX_UNIT_SP
+            )
             setPadding(0, 0, dp(8), 0)
         }
         header.addView(brandTitle, LinearLayout.LayoutParams(0, -2, 1f))
 
         val sourceChip = chipButton(
-            if (demoMode) "Conectar música" else "Reproductores",
+            if (demoMode) "Conectar" else "Reproductores",
             accent = demoMode
         ) {
             if (demoMode) exitDemoToConnect() else showSessionPicker()
@@ -777,13 +786,6 @@ class MainActivity : Activity() {
         topPanel.addView(hudRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
         root.addView(topPanel, LinearLayout.LayoutParams(-1, -2))
-
-        // Subtle divider line separating HUD from Midnight Records stage
-        val divider = View(this).apply {
-            setBackgroundColor(color(BORDER))
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        root.addView(divider, LinearLayout.LayoutParams(-1, dp(1)))
 
         // 2. Proportional 1:1 Midnight Records stage (never stretched vertically!)
         val stageFrame = FrameLayout(this).apply {
@@ -1060,7 +1062,7 @@ class MainActivity : Activity() {
         // Card 1: Music Source
         val sourceCard = settingsCard("Fuente de música")
         val sourceSegment = horizontalRow().apply { gravity = Gravity.CENTER_VERTICAL }
-        val extBtn = segmentButton("Música del teléfono", !demoMode) {
+        val extBtn = segmentButton("Reproductor", !demoMode) {
             switchToExternalSourceFromSettings()
         }
         val demoBtn = segmentButton("Modo Demo", demoMode) {
@@ -1070,8 +1072,8 @@ class MainActivity : Activity() {
         }
         settingsSourceExternalBtn = extBtn
         settingsSourceDemoBtn = demoBtn
-        sourceSegment.addView(extBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
-        sourceSegment.addView(demoBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        sourceSegment.addView(extBtn, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(8) })
+        sourceSegment.addView(demoBtn, LinearLayout.LayoutParams(0, -1, 1f))
         sourceCard.addView(sourceSegment, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
 
         val srcStatus = text("", 13f).apply {
@@ -1131,8 +1133,8 @@ class MainActivity : Activity() {
         }
         settingsMethodProximityBtn = proxBtn
         settingsMethodLightBtn = lightBtn
-        methodSegment.addView(proxBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
-        methodSegment.addView(lightBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        methodSegment.addView(proxBtn, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(8) })
+        methodSegment.addView(lightBtn, LinearLayout.LayoutParams(0, -1, 1f))
         gestureCard.addView(methodSegment)
 
         val methodNote = text("", 12f).apply {
@@ -1158,8 +1160,8 @@ class MainActivity : Activity() {
         val guideBtn = button("Guía de uso") {
             navigateTo(Screen.GUIDE)
         }
-        gestureActionsRow.addView(calBtn, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = dp(8) })
-        gestureActionsRow.addView(guideBtn, LinearLayout.LayoutParams(0, -2, 1f))
+        gestureActionsRow.addView(calBtn, LinearLayout.LayoutParams(0, -1, 1f).apply { marginEnd = dp(8) })
+        gestureActionsRow.addView(guideBtn, LinearLayout.LayoutParams(0, -1, 1f))
         gestureCard.addView(gestureActionsRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
 
         // Live Sensor Monitor Accordion
@@ -1811,13 +1813,13 @@ class MainActivity : Activity() {
         if (!gesturesEnabled) return "Sensores en pausa · toca Gestos para activar"
         return when {
             rotationSensor != null && !tiltDetector.isCalibrated ->
-                "Calibrando inclinación: mantén quieto el teléfono..."
+                "Calibrando: mantén quieto..."
             rotationSensor != null && tiltDetector.isArmed ->
-                "Sensores listos · inclina ◀/▶ o cubre arriba"
+                "Listo: inclina ◀/▶ o cubre"
             rotationSensor != null && tiltDetector.isCalibrated ->
-                "Vuelve al centro para el siguiente gesto"
+                "Vuelve al centro un segundo"
             else ->
-                "Cubre el sensor superior para reproducir o pausar"
+                "Cubre arriba para pausar"
         }
     }
 
@@ -1841,7 +1843,7 @@ class MainActivity : Activity() {
             if (gesturesEnabled && rotationSensor != null) View.VISIBLE else View.GONE
         hudStatusText?.text = currentHudMessage()
         sourceActionChip?.apply {
-            text = if (demoMode) "Conectar música" else "Reproductores"
+            text = if (demoMode) "Conectar" else "Reproductores"
             styleChipButton(this, accent = demoMode)
         }
     }
@@ -3046,7 +3048,7 @@ class MainActivity : Activity() {
             isAllCaps = false
             minHeight = dp(48)
             minWidth = dp(48)
-            setPadding(dp(12), dp(8), dp(12), dp(8))
+            setPadding(dp(10), dp(8), dp(10), dp(8))
             styleChipButton(this, accent)
             setOnClickListener { onClick() }
         }
@@ -3144,6 +3146,11 @@ class MainActivity : Activity() {
     /** Draws the Midnight Records stage with uniform 1:1 proportions (no vertical stretch). */
     private inner class ResponsiveStageImage : ImageView(this@MainActivity) {
         private val artPaint = Paint().apply { isFilterBitmap = false }
+        private val framePaint = Paint().apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1).toFloat()
+            color = color(BORDER)
+        }
         override fun onDraw(canvas: Canvas) {
             val bitmap = (drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
             if (bitmap == null) {
@@ -3151,18 +3158,15 @@ class MainActivity : Activity() {
                 return
             }
             val g = StageGeometry(width.toFloat(), height.toFloat())
-            canvas.drawColor(color(BG))
-            canvas.drawBitmap(
-                bitmap,
-                Rect(0, 0, bitmap.width, bitmap.height),
-                RectF(
-                    g.x(0f),
-                    g.y(0f),
-                    g.x(StageGeometry.STAGE_WIDTH),
-                    g.y(StageGeometry.STAGE_HEIGHT)
-                ),
-                artPaint
+            val dst = RectF(
+                g.x(0f),
+                g.y(0f),
+                g.x(StageGeometry.STAGE_WIDTH),
+                g.y(StageGeometry.STAGE_HEIGHT)
             )
+            canvas.drawColor(color(BG))
+            canvas.drawBitmap(bitmap, Rect(0, 0, bitmap.width, bitmap.height), dst, artPaint)
+            canvas.drawRect(dst, framePaint)
         }
     }
 
