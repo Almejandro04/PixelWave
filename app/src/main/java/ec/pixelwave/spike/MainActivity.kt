@@ -16,6 +16,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSessionManager
@@ -2145,6 +2146,44 @@ class MainActivity : Activity() {
         renderSensorPanels(force = true)
     }
 
+    // Apple Music 7.1 may ignore direct external transport calls. Use Android's
+    // media-key route only when the selected session is the exact current target.
+    // Never retry an action via a second route, as it could skip twice.
+    private fun sendAppleSystemKey(controller: MediaController, command: MediaCommand): Boolean {
+        if (controller.packageName != "com.apple.android.music" || Build.VERSION.SDK_INT < 33) return false
+        val targetMatches = try { mediaSessionManager.mediaKeyEventSession == controller.sessionToken }
+        catch (_: SecurityException) { false }
+        if (!targetMatches) {
+            setCommandFeedback("Abre Apple Music y reproduce una pista para activar su control multimedia.")
+            return true
+        }
+        val state = controller.playbackState
+        val currentMetadata = controller.metadata
+        val code = when (command) {
+            MediaCommand.PLAY -> KeyEvent.KEYCODE_MEDIA_PLAY
+            MediaCommand.PAUSE -> KeyEvent.KEYCODE_MEDIA_PAUSE
+            MediaCommand.NEXT -> KeyEvent.KEYCODE_MEDIA_NEXT
+            MediaCommand.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
+            MediaCommand.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        }
+        if (!commandTracker.begin(command, SystemClock.elapsedRealtime(), state?.state, metadataKey(currentMetadata))) return true
+        try {
+            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+            val down = SystemClock.uptimeMillis()
+            audio.dispatchMediaKeyEvent(KeyEvent(down, down, KeyEvent.ACTION_DOWN, code, 0))
+            audio.dispatchMediaKeyEvent(KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0))
+            Log.d("PixelWaveRoute", "system-key action=$command initialState=${state?.state}")
+            setCommandFeedback("Esperando respuesta del reproductor...")
+            scheduleCommandTimeout()
+        } catch (_: SecurityException) {
+            commandTracker.reset()
+            setCommandFeedback("Android no permitió el control multimedia.")
+        } catch (_: IllegalStateException) {
+            commandTracker.reset()
+            setCommandFeedback("El reproductor no está disponible.")
+        }
+        return true
+    }
     private fun sendToggleCommand(fromGesture: Boolean) {
         if (demoMode) {
             val command = if (demoPlaying) MediaCommand.PAUSE else MediaCommand.PLAY
@@ -2237,6 +2276,7 @@ class MainActivity : Activity() {
             setCommandFeedback("Este reproductor no permite esa acción.")
             return
         }
+        if (sendAppleSystemKey(controller, command)) return
         if (!commandTracker.begin(command, SystemClock.elapsedRealtime(), state?.state, metadataKey(metadata))) {
             setCommandFeedback(waitingDescription())
             return
@@ -2286,6 +2326,7 @@ class MainActivity : Activity() {
             setCommandFeedback("Este reproductor no permite reproducir o pausar desde aquí.")
             return
         }
+        if (sendAppleSystemKey(controller, MediaCommand.PLAY_PAUSE)) return
         if (!commandTracker.begin(
                 MediaCommand.PLAY_PAUSE,
                 SystemClock.elapsedRealtime(),
@@ -2367,6 +2408,7 @@ class MainActivity : Activity() {
         )
         when (status) {
             CommandStatus.CONFIRMED -> {
+                Log.d("PixelWaveRoute", "observed confirmed state=${playbackState?.state}")
                 mainHandler.removeCallbacks(timeoutTick)
             }
             CommandStatus.UNKNOWN -> {
@@ -2469,3 +2511,4 @@ class MainActivity : Activity() {
         }
     }
 }
+
