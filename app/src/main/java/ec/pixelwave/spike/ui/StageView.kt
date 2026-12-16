@@ -37,8 +37,9 @@ class StageView(context: Context) : View(context) {
         set(value) = update(field != value) { field = value }
 
     private val scene = loadArt(R.drawable.shop_scene)
-    private val suco = loadArt(R.drawable.suco_strip)
-    private val cellWidth = suco.width / SucoPose.entries.size
+    private val suco = loadArt(R.drawable.suco_sheet)
+    private val frames = FRAME_SLOTS.map(::frameBounds)
+    private val referenceHeight = frames[SucoPose.STAND.ordinal].height().coerceAtLeast(1)
     private val paint = Paint().apply { isFilterBitmap = false; isAntiAlias = false }
     private val source = Rect()
     private val target = Rect()
@@ -156,51 +157,42 @@ class StageView(context: Context) : View(context) {
         paint.color = 0x60120E24
         canvas.drawRect(x - 13f, floor - 1f, x + 13f, floor + 2f, paint)
         paint.color = OPAQUE
-        val cell = pose.ordinal * cellWidth
-        source.set(cell, 0, cell + cellWidth, suco.height)
-        target.set(x - cellWidth / 2, floor - hop - suco.height, x + cellWidth / 2, floor - hop)
+        val frame = frames[pose.ordinal]
+        source.set(frame)
+        // The approved original atlas already contains the headphones in each pose.
+        // Shared scale + foot anchor preserves their proportions while walking/turning.
+        val frameWidth = (frame.width() * SUCO_HEIGHT.toFloat() / referenceHeight).roundToInt().coerceAtLeast(1)
+        val frameHeight = (frame.height() * SUCO_HEIGHT.toFloat() / referenceHeight).roundToInt().coerceAtLeast(1)
+        val left = x - frameWidth / 2
+        target.set(left, floor - hop - frameHeight, left + frameWidth, floor - hop)
         canvas.save()
         if (facingLeft && pose in TURNING_POSES) canvas.scale(-1f, 1f, x.toFloat(), 0f)
         canvas.drawBitmap(suco, source, target, paint)
-        drawHeadphones(canvas, pose, target.left, target.top)
         canvas.restore()
     }
 
-    /** Pixel-native neck-worn headphones, anchored to each existing animation cell. */
-    private fun drawHeadphones(canvas: Canvas, pose: SucoPose, ox: Int, oy: Int) {
-        val anchor = HEADPHONE_ANCHORS[pose.ordinal]
-        val left = ox + anchor[0]
-        val right = ox + anchor[1]
-        val top = oy + anchor[2]
-        fun rect(x: Int, y: Int, w: Int, h: Int, color: Int) {
-            paint.color = color
-            canvas.drawRect(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat(), paint)
+    /** Alpha bounds of a cell in the original 4 x 2 atlas. Computed once, not per frame. */
+    private fun frameBounds(slot: Int): Rect {
+        val x0 = slot % 4 * suco.width / 4
+        val x1 = (slot % 4 + 1) * suco.width / 4
+        val y0 = slot / 4 * suco.height / 2
+        val y1 = (slot / 4 + 1) * suco.height / 2
+        val w = x1 - x0
+        val h = y1 - y0
+        val pixels = IntArray(w * h)
+        suco.getPixels(pixels, 0, w, x0, y0, w, h)
+        var left = w
+        var top = h
+        var right = 0
+        var bottom = 0
+        for (y in 0 until h) for (x in 0 until w) {
+            if (pixels[y * w + x] ushr 24 >= 64) {
+                left = minOf(left, x); top = minOf(top, y)
+                right = maxOf(right, x + 1); bottom = maxOf(bottom, y + 1)
+            }
         }
-        // Distinct U-shaped headband, with a dark inner edge and a copper lip.
-        val innerLeft = left + 6
-        val innerRight = right + 1
-        rect(innerLeft, top + 3, 3, 4, HEADPHONE_OUTLINE)
-        rect(innerLeft + 2, top + 6, (innerRight - innerLeft - 2).coerceAtLeast(1), 3, HEADPHONE_OUTLINE)
-        rect(innerRight - 2, top + 3, 3, 4, HEADPHONE_OUTLINE)
-        rect(innerLeft + 1, top + 4, 2, 3, HEADPHONE_COPPER)
-        rect(innerLeft + 3, top + 7, (innerRight - innerLeft - 4).coerceAtLeast(1), 1, HEADPHONE_HIGHLIGHT)
-        rect(innerRight - 2, top + 4, 2, 3, HEADPHONE_COPPER)
-        fun cup(x: Int, near: Boolean) {
-            val width = if (near) 8 else 7
-            // Two stepped corners (not a square buckle) and a padded oval centre.
-            rect(x + 2, top, width - 4, 8, HEADPHONE_OUTLINE)
-            rect(x + 1, top + 1, width - 2, 6, HEADPHONE_OUTLINE)
-            rect(x, top + 2, width, 4, HEADPHONE_OUTLINE)
-            rect(x + 2, top + 1, width - 4, 6, HEADPHONE_COPPER)
-            rect(x + 1, top + 2, width - 2, 4, HEADPHONE_COPPER)
-            rect(x + 3, top + 2, width - 5, 4, HEADPHONE_PAD)
-            rect(x + 2, top + 3, width - 3, 2, HEADPHONE_PAD)
-            rect(x + 2, top + 2, 1, 2, HEADPHONE_HIGHLIGHT)
-            rect(x + 2, top + 6, width - 4, 1, HEADPHONE_SHADOW)
-        }
-        cup(right, false)
-        cup(left, true)
-        paint.color = OPAQUE
+        return if (right > left && bottom > top) Rect(x0 + left, y0 + top, x0 + right, y0 + bottom)
+        else Rect(x0, y0, x1, y1)
     }
     private fun loadArt(id: Int): Bitmap =
         BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
@@ -219,21 +211,9 @@ class StageView(context: Context) : View(context) {
         const val VINYL_Y = 149
         const val CUE_Y = 188
         const val OPAQUE = 0xFF000000.toInt()
-        // Left cup, right cup and top in each 44 x 52 sprite cell. Mirrors with Suco.
-        val HEADPHONE_ANCHORS = arrayOf(
-            intArrayOf(17, 30, 31), // stand
-            intArrayOf(18, 30, 31), // walk 1
-            intArrayOf(18, 30, 31), // walk 2
-            intArrayOf(13, 28, 35), // sit
-            intArrayOf(18, 29, 30), // dance 1
-            intArrayOf(17, 28, 31), // dance 2
-            intArrayOf(20, 31, 32)  // hop
-        )
-        const val HEADPHONE_OUTLINE = 0xFF2C182C.toInt()
-        const val HEADPHONE_COPPER = 0xFFCE8250.toInt()
-        const val HEADPHONE_SHADOW = 0xFF8C483B.toInt()
-        const val HEADPHONE_PAD = 0xFF493348.toInt()
-        const val HEADPHONE_HIGHLIGHT = 0xFFFFD39A.toInt()
+        const val SUCO_HEIGHT = 50
+        // Original atlas: stand, two walking poses, press, sit, two dance poses, hop.
+        val FRAME_SLOTS = intArrayOf(0, 1, 2, 4, 5, 6, 7)
         val TURNING_POSES = setOf(SucoPose.WALK_1, SucoPose.WALK_2, SucoPose.STAND)
         val PANES = listOf(
             Rect(117, 3, 144, 46), Rect(148, 3, 175, 46),
