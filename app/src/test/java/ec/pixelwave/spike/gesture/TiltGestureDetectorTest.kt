@@ -180,6 +180,27 @@ class TiltGestureDetectorTest {
         assertEquals(TiltDirection.LEFT, detector.update(-15f, 2150))
     }
 
+    @Test
+    fun defaultCenterWorksWithoutCalibrationButStillNeedsNeutralFirst() {
+        val detector = TiltGestureDetector(defaultNeutral = 0f)
+        assertTrue(detector.isCalibrated)
+        for (ts in 0L..300L step 100L) assertNull(detector.update(30f, ts))
+        for (ts in 400L..700L step 100L) assertNull(detector.update(0f, ts))
+        assertNull(detector.update(30f, 800))
+        assertEquals(TiltDirection.RIGHT, detector.update(30f, 900))
+    }
+
+    @Test
+    fun pauseKeepsTheCalibratedCenterAndCalibrationReplacesIt() {
+        val detector = TiltGestureDetector(defaultNeutral = 0f)
+        detector.beginCalibration()
+        assertFalse(detector.isCalibrated)
+        calibrate(detector, 20f, 0)
+        detector.pause()
+        assertFalse(detector.isArmed)
+        assertEquals(5f, detector.relativeRollDegrees(25f)!!, 0.01f)
+    }
+
     private fun calibratedDetector(neutral: Float = 0f): TiltGestureDetector =
         TiltGestureDetector().also { calibrate(it, neutral, 0) }
 

@@ -81,13 +81,15 @@ class TiltGestureDetector(
     private val neutralDegrees: Float = 10f,
     private val holdMillis: Long = 100L,
     private val cooldownMillis: Long = 800L,
-    private val neutralDwellMillis: Long = 300L
+    private val neutralDwellMillis: Long = 300L,
+    /** Center used until the person calibrates; null waits for a calibration. */
+    private val defaultNeutral: Float? = null
 ) {
     private var calibrationAnchor: Float? = null
     private var calibrationStartedAt: Long? = null
     private var calibrationOffsetSum = 0f
     private var calibrationSamples = 0
-    private var neutral: Float? = null
+    private var neutral: Float? = defaultNeutral
     private var armed = false
     private var candidateDirection: TiltDirection? = null
     private var candidateStartedAt: Long? = null
@@ -113,6 +115,14 @@ class TiltGestureDetector(
 
     fun beginCalibration() {
         reset()
+        neutral = null
+    }
+
+    /** Forgets the gesture in progress but keeps the center the person chose. */
+    fun pause() {
+        val center = neutral
+        reset()
+        neutral = center ?: defaultNeutral
     }
 
     fun update(rollDegrees: Float, timestampMillis: Long): TiltDirection? {
@@ -202,7 +212,7 @@ class TiltGestureDetector(
         calibrationStartedAt = null
         calibrationOffsetSum = 0f
         calibrationSamples = 0
-        neutral = null
+        neutral = defaultNeutral
         armed = false
         candidateDirection = null
         candidateStartedAt = null

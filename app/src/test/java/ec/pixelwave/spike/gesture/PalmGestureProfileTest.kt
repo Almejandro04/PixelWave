@@ -82,8 +82,9 @@ class PalmGestureProfileTest {
 
     @Test fun tiltRequiresBiggerSustainedIntentFromNeutral() {
         val d = PalmGestureProfile.tilt()
-        (0L..280L step 40).forEach { assertNull(d.update(2f,it)) }
-        assertTrue(d.isCalibrated)
+        // The center is fixed, so the gesture arms after resting upright for the neutral dwell.
+        (-200L..280L step 40).forEach { assertNull(d.update(2f,it)) }
+        assertTrue(d.isArmed)
         (320L..720L step 80L).forEach { assertNull(d.update(29f,it)) }
         assertNull(d.update(34f, 800))
         assertNull(d.update(34f, 880))

@@ -72,4 +72,12 @@ class MediaCommandTrackerTest {
         tracker.reset()
         assertEquals(CommandStatus.IDLE, tracker.observe(null, "track-b", 200))
     }
+
+    @Test
+    fun previousIsConfirmedWhenThePlayerRestartsTheSameTrack() {
+        val tracker = MediaCommandTracker()
+        tracker.begin(MediaCommand.PREVIOUS, 0, MediaCommandTracker.PLAYING, "track-a")
+        assertEquals(CommandStatus.SENT, tracker.observe(MediaCommandTracker.PLAYING, "track-a", 100, 72_000))
+        assertEquals(CommandStatus.CONFIRMED, tracker.observe(MediaCommandTracker.PLAYING, "track-a", 200, 0))
+    }
 }

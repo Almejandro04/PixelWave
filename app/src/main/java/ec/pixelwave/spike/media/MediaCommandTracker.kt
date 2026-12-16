@@ -41,7 +41,8 @@ class MediaCommandTracker(private val timeoutMillis: Long = 2_000L) {
     fun observe(
         playbackState: Int?,
         metadataKey: String?,
-        timestampMillis: Long
+        timestampMillis: Long,
+        positionMillis: Long? = null
     ): CommandStatus {
         checkTimeout(timestampMillis)
         if (status != CommandStatus.SENT) return status
@@ -52,8 +53,10 @@ class MediaCommandTracker(private val timeoutMillis: Long = 2_000L) {
             MediaCommand.PLAY_PAUSE ->
                 (playbackState == PLAYING || playbackState == PAUSED) &&
                     playbackState != startingPlayback
-            MediaCommand.NEXT, MediaCommand.PREVIOUS ->
-                metadataKey != null && metadataKey != startingMetadata
+            MediaCommand.NEXT -> metadataKey != null && metadataKey != startingMetadata
+            // Most players restart the current track before going to the one before it.
+            MediaCommand.PREVIOUS -> metadataKey != null &&
+                (metadataKey != startingMetadata || (positionMillis != null && positionMillis in 0L..RESTART_WINDOW_MILLIS))
         }
         if (changedAndExpected) {
             status = CommandStatus.CONFIRMED
@@ -79,5 +82,6 @@ class MediaCommandTracker(private val timeoutMillis: Long = 2_000L) {
     companion object {
         const val PLAYING = 3
         const val PAUSED = 2
+        private const val RESTART_WINDOW_MILLIS = 1_500L
     }
 }

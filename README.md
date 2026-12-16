@@ -4,13 +4,22 @@ Aplicación Android nativa (Kotlin y Views) para controlar un reproductor de mú
 
 ## Características
 
-- Ícono adaptativo pixel-art y sprites definidos de Suco, junto con tema oscuro integrado.
-- Conexión automática con sesiones multimedia compatibles de Android mediante acceso directo a la ficha de notificaciones de PixelWave.
-- Reproducción/pausa, pista anterior y siguiente; salida directa del modo demo hacia la conexión de reproductores en todo momento.
-- Gestos de inclinación, proximidad o luz ambiental (activados por defecto, con indicador y calibración directa en el reproductor) y persistencia de ajustes.
-- Escenario Midnight Records proporcional 1:1 sin estiramiento, tarjeta Now Playing con barra de progreso y monitor de sensores en vivo en Ajustes.
-- Suco camina hasta el botón, lo pulsa, regresa y baila o descansa según la reproducción. En conexión y espera se queda sentado con respiración suave.
-- Modo demo sin audio con progreso visual simulado y opción de reducir movimiento.
+- **Inclinar cambia de pista.** Suco camina hacia la flecha mientras inclinas el teléfono; al llegar (30°) cambia la canción. Funciona con el teléfono plano o en alto, sin calibrar.
+- **Tapar el sensor reproduce o pausa.** La tienda se oscurece mientras la mano cubre el sensor y la acción ocurre al retirarla.
+- **La escena muestra el estado.** Luz tenue sin música, media luz en pausa, luz completa y Suco bailando al reproducir.
+- Botones de anterior, reproducir/pausar y siguiente, más barra de avance, para usar la app sin gestos.
+- Detección automática de Spotify, YouTube Music y otros reproductores compatibles con MediaSession.
+- Demo sin sonido, reducción de movimiento y lecturas de los sensores en vivo en Ajustes.
+
+### Sensores
+
+| Sensor de Android | Uso en PixelWave |
+|---|---|
+| `TYPE_GAME_ROTATION_VECTOR` (fusiona giroscopio y acelerómetro) | Medir la inclinación lateral y cambiar de pista |
+| `TYPE_PROXIMITY` | Control por gestos: pasar la mano para reproducir o pausar |
+| `TYPE_LIGHT` | Alternativa a la proximidad, elegible en Ajustes |
+
+Si falta el vector de rotación de juego se usa `TYPE_ROTATION_VECTOR`. Los sensores solo se registran con el reproductor o el monitor a la vista, y se liberan en `onPause`.
 
 ## Compilar
 
@@ -30,10 +39,10 @@ APK de depuración: `app/build/outputs/apk/debug/app-debug.apk`.
 
 ## Uso y privacidad
 
-Concede acceso a notificaciones para PixelWave en Ajustes de Android y regresa a la app para detectar tu reproductor. La app usa MediaSession para consultar la sesión activa y enviar controles; no inspecciona ni almacena el contenido de notificaciones. No incluye streaming propio ni acceso a red. Los gestos se pueden pausar, calibrar o invertir desde el reproductor o Ajustes. Los reproductores y los sensores pueden presentar diferencias según el modelo de teléfono.
+Concede acceso a notificaciones para PixelWave en Ajustes de Android y regresa a la app para detectar tu reproductor. La app usa MediaSession para consultar la sesión activa y enviar controles; no inspecciona ni almacena el contenido de notificaciones. No incluye streaming propio ni acceso a red. Los gestos se apagan desde el reproductor; en Ajustes se invierten o se centran en otra postura. Los reproductores y los sensores pueden presentar diferencias según el modelo de teléfono.
 
 ## Versión 0.3.0
 
-Rediseño integral UX/UI y pixel-art con tema oscuro unificado, ícono adaptativo, escenario proporcional 1:1, acceso rápido desde el reproductor para salir del modo demo o calibrar, persistencia de preferencias y monitor de sensores en tiempo real en Ajustes. Verificado con pruebas unitarias, `lintDebug` y capturas reales en emulador `Medium_Phone` (incluyendo escala tipográfica `1.3x`).
+Corrige el cierre al abrir en Android 15 y anteriores. Escena y Suco comparten la misma rejilla de píxeles y una paleta menos saturada, los controles salen de la ilustración y los gestos responden en vivo.
 
 Las fuentes DM Sans y Pixelify Sans incluyen sus licencias OFL en app/src/main/assets/licenses.
