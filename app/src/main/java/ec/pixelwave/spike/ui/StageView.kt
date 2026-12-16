@@ -162,9 +162,46 @@ class StageView(context: Context) : View(context) {
         canvas.save()
         if (facingLeft && pose in TURNING_POSES) canvas.scale(-1f, 1f, x.toFloat(), 0f)
         canvas.drawBitmap(suco, source, target, paint)
+        drawHeadphones(canvas, pose, target.left, target.top)
         canvas.restore()
     }
 
+    /** Pixel-native neck-worn headphones, anchored to each existing animation cell. */
+    private fun drawHeadphones(canvas: Canvas, pose: SucoPose, ox: Int, oy: Int) {
+        val anchor = HEADPHONE_ANCHORS[pose.ordinal]
+        val left = ox + anchor[0]
+        val right = ox + anchor[1]
+        val top = oy + anchor[2]
+        fun rect(x: Int, y: Int, w: Int, h: Int, color: Int) {
+            paint.color = color
+            canvas.drawRect(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat(), paint)
+        }
+        // Distinct U-shaped headband, with a dark inner edge and a copper lip.
+        val innerLeft = left + 6
+        val innerRight = right + 1
+        rect(innerLeft, top + 3, 3, 4, HEADPHONE_OUTLINE)
+        rect(innerLeft + 2, top + 6, (innerRight - innerLeft - 2).coerceAtLeast(1), 3, HEADPHONE_OUTLINE)
+        rect(innerRight - 2, top + 3, 3, 4, HEADPHONE_OUTLINE)
+        rect(innerLeft + 1, top + 4, 2, 3, HEADPHONE_COPPER)
+        rect(innerLeft + 3, top + 7, (innerRight - innerLeft - 4).coerceAtLeast(1), 1, HEADPHONE_HIGHLIGHT)
+        rect(innerRight - 2, top + 4, 2, 3, HEADPHONE_COPPER)
+        fun cup(x: Int, near: Boolean) {
+            val width = if (near) 8 else 7
+            // Two stepped corners (not a square buckle) and a padded oval centre.
+            rect(x + 2, top, width - 4, 8, HEADPHONE_OUTLINE)
+            rect(x + 1, top + 1, width - 2, 6, HEADPHONE_OUTLINE)
+            rect(x, top + 2, width, 4, HEADPHONE_OUTLINE)
+            rect(x + 2, top + 1, width - 4, 6, HEADPHONE_COPPER)
+            rect(x + 1, top + 2, width - 2, 4, HEADPHONE_COPPER)
+            rect(x + 3, top + 2, width - 5, 4, HEADPHONE_PAD)
+            rect(x + 2, top + 3, width - 3, 2, HEADPHONE_PAD)
+            rect(x + 2, top + 2, 1, 2, HEADPHONE_HIGHLIGHT)
+            rect(x + 2, top + 6, width - 4, 1, HEADPHONE_SHADOW)
+        }
+        cup(right, false)
+        cup(left, true)
+        paint.color = OPAQUE
+    }
     private fun loadArt(id: Int): Bitmap =
         BitmapFactory.decodeResource(resources, id, BitmapFactory.Options().apply { inScaled = false })
 
@@ -182,6 +219,21 @@ class StageView(context: Context) : View(context) {
         const val VINYL_Y = 149
         const val CUE_Y = 188
         const val OPAQUE = 0xFF000000.toInt()
+        // Left cup, right cup and top in each 44 x 52 sprite cell. Mirrors with Suco.
+        val HEADPHONE_ANCHORS = arrayOf(
+            intArrayOf(17, 30, 31), // stand
+            intArrayOf(18, 30, 31), // walk 1
+            intArrayOf(18, 30, 31), // walk 2
+            intArrayOf(13, 28, 35), // sit
+            intArrayOf(18, 29, 30), // dance 1
+            intArrayOf(17, 28, 31), // dance 2
+            intArrayOf(20, 31, 32)  // hop
+        )
+        const val HEADPHONE_OUTLINE = 0xFF2C182C.toInt()
+        const val HEADPHONE_COPPER = 0xFFCE8250.toInt()
+        const val HEADPHONE_SHADOW = 0xFF8C483B.toInt()
+        const val HEADPHONE_PAD = 0xFF493348.toInt()
+        const val HEADPHONE_HIGHLIGHT = 0xFFFFD39A.toInt()
         val TURNING_POSES = setOf(SucoPose.WALK_1, SucoPose.WALK_2, SucoPose.STAND)
         val PANES = listOf(
             Rect(117, 3, 144, 46), Rect(148, 3, 175, 46),
