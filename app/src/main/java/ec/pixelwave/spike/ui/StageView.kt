@@ -91,7 +91,16 @@ class StageView(context: Context) : View(context) {
         if (showTiltCues) drawTiltCues(canvas, visibleHalf)
         drawSuco(canvas, now, visibleHalf)
         canvas.restore()
-        if (moving && isShown) postInvalidateDelayed(FRAME_MS)
+        if (moving && isShown) {
+            val reacting = reactionStartedAt?.let { now - it < StageModel.WALK_OUT_MS + StageModel.HOP_MS } == true
+            val settling = abs(light - StageModel.light(mood, covered)) > 0.004f ||
+                abs(sucoX - StageModel.targetX(lean, reactionDirection, null, visibleHalf)) > 0.5f
+            when {
+                mood == StageMood.PLAYING || reacting || settling -> postInvalidateDelayed(FRAME_MS)
+                mood == StageMood.PAUSED -> postInvalidateDelayed(if (ambient) 250L else 1_600L)
+                ambient -> postInvalidateDelayed(250L)
+            }
+        }
     }
 
     private fun drawRain(canvas: Canvas, now: Long) {
@@ -163,8 +172,10 @@ class StageView(context: Context) : View(context) {
         // Shared scale + foot anchor preserves their proportions while walking/turning.
         val frameWidth = (frame.width() * SUCO_HEIGHT.toFloat() / referenceHeight).roundToInt().coerceAtLeast(1)
         val frameHeight = (frame.height() * SUCO_HEIGHT.toFloat() / referenceHeight).roundToInt().coerceAtLeast(1)
+        val breath = if (moving && mood == StageMood.PAUSED && pose == SucoPose.SIT)
+            StageModel.breathOffset(now) else 0
         val left = x - frameWidth / 2
-        target.set(left, floor - hop - frameHeight, left + frameWidth, floor - hop)
+        target.set(left, floor - hop - frameHeight - breath, left + frameWidth, floor - hop)
         canvas.save()
         if (facingLeft && pose in TURNING_POSES) canvas.scale(-1f, 1f, x.toFloat(), 0f)
         canvas.drawBitmap(suco, source, target, paint)

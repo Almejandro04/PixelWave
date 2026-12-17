@@ -62,4 +62,17 @@ class StageModelTest {
             assertTrue(StageModel.light(mood, covered = true) < StageModel.light(mood, covered = false))
         }
     }
+
+    @Test
+    fun narrowScreensKeepSucoCentered() {
+        assertEquals(90f, StageModel.targetX(1f, 0, null, 20f), 0f)
+        assertEquals(90f, StageModel.targetX(0f, -1, 10L, 20f), 0f)
+    }
+
+    @Test
+    fun breathingMovesOnePixelAndReturns() {
+        assertEquals(0, StageModel.breathOffset(0))
+        assertEquals(1, StageModel.breathOffset(1600))
+        assertEquals(0, StageModel.breathOffset(3200))
+    }
 }

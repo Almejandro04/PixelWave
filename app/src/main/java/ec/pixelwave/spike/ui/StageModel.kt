@@ -39,8 +39,10 @@ object StageModel {
     fun targetX(lean: Float, reactionDirection: Int, reactionElapsed: Long?, visibleHalf: Float): Float {
         val reacting = reactionElapsed != null && reactionElapsed < hopStart(reactionDirection) + HOP_MS
         val amount = if (reacting && reactionDirection != 0) reactionDirection.toFloat() else lean.coerceIn(-1f, 1f)
-        return CENTER_X + amount * (visibleHalf - ARROW_ROOM)
+        return CENTER_X + amount * (visibleHalf - ARROW_ROOM).coerceAtLeast(0f)
     }
+
+    fun breathOffset(clock: Long): Int = ((clock / 1_600L) % 2).toInt()
 
     fun hopOffset(reactionDirection: Int, reactionElapsed: Long?): Int {
         val elapsed = (reactionElapsed ?: return 0) - hopStart(reactionDirection)

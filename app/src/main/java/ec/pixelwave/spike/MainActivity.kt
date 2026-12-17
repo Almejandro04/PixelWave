@@ -49,6 +49,7 @@ import ec.pixelwave.spike.gesture.PalmGestureProfile
 import ec.pixelwave.spike.gesture.TiltDirection
 import ec.pixelwave.spike.media.AutoSessionCandidate
 import ec.pixelwave.spike.media.AutoSessionChoice
+import ec.pixelwave.spike.media.PendingSeek
 import ec.pixelwave.spike.media.CommandStatus
 import ec.pixelwave.spike.media.MediaCommand
 import ec.pixelwave.spike.media.MediaCommandTracker
@@ -1015,7 +1016,7 @@ class MainActivity : Activity() {
     private fun observedPlayback(): Boolean =
         if (demoMode) demoPlaying else playbackState?.state == PlaybackState.STATE_PLAYING
 
-    private fun animateAcceptedCommand(command: MediaCommand) {
+    private fun animateConfirmedCommand(command: MediaCommand) {
         setCommandFeedback(
             when (command) {
                 MediaCommand.PLAY -> "Reproduciendo"
@@ -1052,9 +1053,36 @@ class MainActivity : Activity() {
         return state.position + (elapsed * state.playbackSpeed).toLong()
     }
 
+    private var pendingSeek: PendingSeek? = null
+    private val seekTimeout = Runnable {
+        pendingSeek = null
+        updateProgressUi()
+        setCommandFeedback("El reproductor no confirmó el cambio de posición.")
+    }
+
+    private fun cancelSeek() {
+        mainHandler.removeCallbacks(seekTimeout)
+        pendingSeek = null
+    }
+
     private fun seekTo(positionMs: Long) {
-        if (demoMode) demoPositionMs = positionMs
-        else selectedController?.transportControls?.seekTo(positionMs)
+        cancelSeek()
+        if (demoMode) {
+            demoPositionMs = positionMs
+        } else {
+            val controller = selectedController ?: return
+            try {
+                pendingSeek = PendingSeek(positionMs, SystemClock.elapsedRealtime())
+                controller.transportControls.seekTo(positionMs)
+                mainHandler.postDelayed(seekTimeout, COMMAND_TIMEOUT_MS)
+            } catch (_: SecurityException) {
+                cancelSeek()
+                revokeSessionAccess()
+            } catch (_: IllegalStateException) {
+                cancelSeek()
+                setCommandFeedback("El reproductor no está disponible.")
+            }
+        }
         updateProgressUi()
     }
 
@@ -1063,7 +1091,7 @@ class MainActivity : Activity() {
         if (currentScreen != Screen.PLAYER) return
         mainHandler.removeCallbacks(progressTick)
         val duration = trackDurationMs()
-        val position = trackPositionMs()?.coerceIn(0L, duration)?.takeIf { duration > 0L }
+        val position = (pendingSeek?.target ?: trackPositionMs())?.coerceIn(0L, duration)?.takeIf { duration > 0L }
         bar.isEnabled = position != null &&
             (demoMode || ((playbackState?.actions ?: 0L) and PlaybackState.ACTION_SEEK_TO) != 0L)
         if (!seeking) {
@@ -1706,12 +1734,20 @@ class MainActivity : Activity() {
             override fun onPlaybackStateChanged(state: PlaybackState?) {
                 if (!isCurrent()) return
                 playbackState = state
+                if (state != null && pendingSeek != null) {
+                    val speed = if (state.state == PlaybackState.STATE_PLAYING) state.playbackSpeed else 0f
+                    if (pendingSeek?.matches(state.position, state.lastPositionUpdateTime, speed) == true) {
+                        cancelSeek()
+                        setCommandFeedback("Posición actualizada")
+                    }
+                }
                 updateCommandObservation()
                 renderStatus()
             }
 
             override fun onMetadataChanged(newMetadata: MediaMetadata?) {
                 if (!isCurrent()) return
+                if (metadataKey(metadata) != metadataKey(newMetadata)) cancelSeek()
                 metadata = newMetadata
                 updateCommandObservation()
                 renderStatus()
@@ -1739,6 +1775,7 @@ class MainActivity : Activity() {
     }
 
     private fun unregisterSelectedCallback() {
+        cancelSeek()
         selectedCallbackGeneration++
         val callback = selectedCallback ?: return
         selectedCallback = null
@@ -2149,11 +2186,12 @@ class MainActivity : Activity() {
     // Apple Music 7.1 may ignore direct external transport calls. Use Android's
     // media-key route only when the selected session is the exact current target.
     // Never retry an action via a second route, as it could skip twice.
-    private fun sendAppleSystemKey(controller: MediaController, command: MediaCommand): Boolean {
-        if (controller.packageName != "com.apple.android.music" || Build.VERSION.SDK_INT < 33) return false
-        val targetMatches = try { mediaSessionManager.mediaKeyEventSession == controller.sessionToken }
-        catch (_: SecurityException) { false }
-        if (!targetMatches) {
+    private fun sendAppleMediaKey(controller: MediaController, command: MediaCommand): Boolean {
+        if (controller.packageName != "com.apple.android.music") return false
+        // Before API 33 Android cannot tell us which session will receive a global key.
+        if (Build.VERSION.SDK_INT >= 33 && !try {
+                mediaSessionManager.mediaKeyEventSession == controller.sessionToken
+            } catch (_: SecurityException) { false }) {
             setCommandFeedback("Abre Apple Music y reproduce una pista para activar su control multimedia.")
             return true
         }
@@ -2166,14 +2204,23 @@ class MainActivity : Activity() {
             MediaCommand.PREVIOUS -> KeyEvent.KEYCODE_MEDIA_PREVIOUS
             MediaCommand.PLAY_PAUSE -> KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
         }
-        if (!commandTracker.begin(command, SystemClock.elapsedRealtime(), state?.state, metadataKey(currentMetadata))) return true
+        if (!commandTracker.begin(command, SystemClock.elapsedRealtime(), state?.state, metadataKey(currentMetadata), state?.position)) return true
         try {
-            val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
             val down = SystemClock.uptimeMillis()
-            audio.dispatchMediaKeyEvent(KeyEvent(down, down, KeyEvent.ACTION_DOWN, code, 0))
-            audio.dispatchMediaKeyEvent(KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0))
-            Log.d("PixelWaveRoute", "system-key action=$command initialState=${state?.state}")
-            setCommandFeedback("Esperando respuesta del reproductor...")
+            val press = KeyEvent(down, down, KeyEvent.ACTION_DOWN, code, 0)
+            fun release() = KeyEvent(down, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0)
+            if (Build.VERSION.SDK_INT >= 33) {
+                val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                audio.dispatchMediaKeyEvent(press)
+                audio.dispatchMediaKeyEvent(release())
+            } else {
+                if (!controller.dispatchMediaButtonEvent(press)) {
+                    commandTracker.reset()
+                    setCommandFeedback("Apple Music no aceptó el control multimedia.")
+                    return true
+                }
+                controller.dispatchMediaButtonEvent(release())
+            }
             scheduleCommandTimeout()
         } catch (_: SecurityException) {
             commandTracker.reset()
@@ -2244,7 +2291,7 @@ class MainActivity : Activity() {
                     demoPositionMs = 0L
                 }
             }
-            animateAcceptedCommand(command)
+            animateConfirmedCommand(command)
             renderStatus()
             return
         }
@@ -2276,8 +2323,8 @@ class MainActivity : Activity() {
             setCommandFeedback("Este reproductor no permite esa acción.")
             return
         }
-        if (sendAppleSystemKey(controller, command)) return
-        if (!commandTracker.begin(command, SystemClock.elapsedRealtime(), state?.state, metadataKey(metadata))) {
+        if (sendAppleMediaKey(controller, command)) return
+        if (!commandTracker.begin(command, SystemClock.elapsedRealtime(), state?.state, metadataKey(metadata), state?.position)) {
             setCommandFeedback(waitingDescription())
             return
         }
@@ -2290,7 +2337,6 @@ class MainActivity : Activity() {
                 MediaCommand.PLAY_PAUSE -> return
             }
             scheduleCommandTimeout()
-            animateAcceptedCommand(command)
         } catch (_: SecurityException) {
             commandTracker.reset()
             setCommandFeedback("Envío bloqueado porque se retiró el permiso.")
@@ -2326,7 +2372,7 @@ class MainActivity : Activity() {
             setCommandFeedback("Este reproductor no permite reproducir o pausar desde aquí.")
             return
         }
-        if (sendAppleSystemKey(controller, MediaCommand.PLAY_PAUSE)) return
+        if (sendAppleMediaKey(controller, MediaCommand.PLAY_PAUSE)) return
         if (!commandTracker.begin(
                 MediaCommand.PLAY_PAUSE,
                 SystemClock.elapsedRealtime(),
@@ -2350,11 +2396,10 @@ class MainActivity : Activity() {
                 return
             }
             val upTime = SystemClock.uptimeMillis()
-            val upAccepted = controller.dispatchMediaButtonEvent(
+            controller.dispatchMediaButtonEvent(
                 KeyEvent(downTime, upTime, KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, 0)
             )
             scheduleCommandTimeout()
-            if (upAccepted) animateAcceptedCommand(MediaCommand.PLAY_PAUSE)
         } catch (_: SecurityException) {
             if (downAccepted) {
                 setCommandFeedback("Permiso retirado durante la acción; resultado sin confirmar.")
@@ -2389,6 +2434,7 @@ class MainActivity : Activity() {
     }
 
     private fun scheduleCommandTimeout() {
+        setCommandFeedback(waitingDescription())
         mainHandler.removeCallbacks(timeoutTick)
         mainHandler.postDelayed(timeoutTick, 100L)
     }
@@ -2400,6 +2446,7 @@ class MainActivity : Activity() {
         "El reproductor no respondió. Inténtalo otra vez."
 
     private fun updateCommandObservation() {
+        if (commandTracker.status != CommandStatus.SENT) return
         val status = commandTracker.observe(
             playbackState?.state,
             metadataKey(metadata),
@@ -2408,6 +2455,7 @@ class MainActivity : Activity() {
         )
         when (status) {
             CommandStatus.CONFIRMED -> {
+                commandTracker.command?.let(::animateConfirmedCommand)
                 Log.d("PixelWaveRoute", "observed confirmed state=${playbackState?.state}")
                 mainHandler.removeCallbacks(timeoutTick)
             }

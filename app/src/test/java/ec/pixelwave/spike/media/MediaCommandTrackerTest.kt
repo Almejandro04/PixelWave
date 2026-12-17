@@ -76,8 +76,26 @@ class MediaCommandTrackerTest {
     @Test
     fun previousIsConfirmedWhenThePlayerRestartsTheSameTrack() {
         val tracker = MediaCommandTracker()
-        tracker.begin(MediaCommand.PREVIOUS, 0, MediaCommandTracker.PLAYING, "track-a")
+        tracker.begin(MediaCommand.PREVIOUS, 0, MediaCommandTracker.PLAYING, "track-a", 72_000)
         assertEquals(CommandStatus.SENT, tracker.observe(MediaCommandTracker.PLAYING, "track-a", 100, 72_000))
         assertEquals(CommandStatus.CONFIRMED, tracker.observe(MediaCommandTracker.PLAYING, "track-a", 200, 0))
+    }
+
+    @Test
+    fun previousDoesNotConfirmNormalProgressNearStart() {
+        val tracker = MediaCommandTracker()
+        tracker.begin(MediaCommand.PREVIOUS, 0, 3, "a", 500)
+        assertEquals(CommandStatus.SENT, tracker.observe(3, "a", 10, 500))
+        assertEquals(CommandStatus.SENT, tracker.observe(3, "a", 100, 600))
+        assertEquals(CommandStatus.CONFIRMED, tracker.observe(3, "b", 200, 0))
+    }
+
+    @Test
+    fun seekRequiresFreshPositionNearTarget() {
+        val seek = PendingSeek(60_000, 100)
+        assertFalse(seek.matches(60_000, 99, 1f))
+        assertFalse(seek.matches(8_000, 200, 1f))
+        assertTrue(seek.matches(60_000, 200, 0f))
+        assertTrue(seek.matches(61_500, 1600, 1f))
     }
 }

@@ -18,7 +18,9 @@ enum class CommandStatus {
 class MediaCommandTracker(private val timeoutMillis: Long = 2_000L) {
     var status: CommandStatus = CommandStatus.IDLE
         private set
-    private var command: MediaCommand? = null
+    var command: MediaCommand? = null
+        private set
+    private var startingPosition: Long? = null
     private var sentAt = 0L
     private var startingPlayback: Int? = null
     private var startingMetadata: String? = null
@@ -27,13 +29,15 @@ class MediaCommandTracker(private val timeoutMillis: Long = 2_000L) {
         command: MediaCommand,
         timestampMillis: Long,
         playbackState: Int?,
-        metadataKey: String?
+        metadataKey: String?,
+        positionMillis: Long? = null
     ): Boolean {
         if (status == CommandStatus.SENT) return false
         this.command = command
         sentAt = timestampMillis
         startingPlayback = playbackState
         startingMetadata = metadataKey
+        startingPosition = positionMillis
         status = CommandStatus.SENT
         return true
     }
@@ -56,7 +60,9 @@ class MediaCommandTracker(private val timeoutMillis: Long = 2_000L) {
             MediaCommand.NEXT -> metadataKey != null && metadataKey != startingMetadata
             // Most players restart the current track before going to the one before it.
             MediaCommand.PREVIOUS -> metadataKey != null &&
-                (metadataKey != startingMetadata || (positionMillis != null && positionMillis in 0L..RESTART_WINDOW_MILLIS))
+                (metadataKey != startingMetadata || (positionMillis != null &&
+                    positionMillis in 0L..RESTART_WINDOW_MILLIS &&
+                    positionMillis < (startingPosition ?: -1L)))
         }
         if (changedAndExpected) {
             status = CommandStatus.CONFIRMED
@@ -76,6 +82,7 @@ class MediaCommandTracker(private val timeoutMillis: Long = 2_000L) {
         command = null
         startingPlayback = null
         startingMetadata = null
+        startingPosition = null
         sentAt = 0L
     }
 
